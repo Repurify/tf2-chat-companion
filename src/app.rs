@@ -97,7 +97,7 @@ pub struct App {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, cfg: AppConfig) -> Self {
         theme::install(&cc.egui_ctx);
-        let engine = engine::spawn(cfg.clone());
+        let engine = engine::spawn(cfg.clone()); // also clears history.jsonl for a fresh feed
         let store = HistoryStore::load(&config::history_path(), cfg.history_max.max(50));
         let history: Vec<HistoryEntry> = store.entries().to_vec();
         let mut hist_index = HashMap::new();

@@ -152,7 +152,8 @@ same key. The key is stored DPAPI-encrypted and never logged.
 ## 8. The app pages
 
 - **Translator** — the live feed of everything the app saw or sent (newest first).
-  - Search box + channel filter (*All channels / Public / Team / Party*) + *Clear feed*.
+  - Search box + channel filter (*All channels / Public / Team / Party*) + *Clear feed*. The feed is
+also cleared automatically on every restart (starts empty when the app launches).
   - Each entry: language tag (or OUT), player, channel, time, delivery status, the original
     text and `→ translation`. **Details** expands the complete text and every sent segment
     (and a Retry button for failed entries).

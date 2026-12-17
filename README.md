@@ -5,7 +5,7 @@ A lightweight Windows companion app for Team Fortress 2 that reads your live gam
 Built with Rust + egui/eframe. Single executable, no installer, no injected DLL, no game-file modifications.
 
 - **Executable:** `TF2 Chat Translator.exe` (copy of `target/release/tf2-chat-translator.exe`)
-- **Data folder:** `%APPDATA%\TF2ChatTranslator\` (`config.json`, `history.jsonl`, `cache.json`, `names.json`, `app.log`)
+- **Data folder:** `%APPDATA%\TF2ChatTranslator\` (`config.json`, `history.jsonl`, `cache.json`, `names.json`, `app.log`). The feed starts **empty on every launch** — `history.jsonl` is cleared at startup.
 - **CLI test tool:** `target/release/tf2ct.exe` (`selftest`, `e2e`, `replay`)
 
 ## What it does

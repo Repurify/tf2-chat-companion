@@ -48,7 +48,7 @@ RCON TCP server on `127.0.0.1:57404`, temp `console.log`, isolated `APPDATA`.
 | 18 | RCON disconnect mid-delivery is detected and the queue pauses | PASS |
 | 19 | resume after reconnect sends only the remaining segments, no duplicates, numbered in order | PASS |
 | 20 | translation failure: no incomplete output sent, failure recorded | PASS |
-| 21 | restart: history kept, old console.log lines are not processed again | PASS |
+| 21 | restart: feed is cleared (history.jsonl emptied at startup), old console.log lines not replayed | PASS |
 | 22 | `/encrypt` sends an ENC1 token that decrypts with the same shared key | PASS |
 | 23 | incoming ENC1 message is decrypted and relayed to party chat as `[ENC] Name: text` | PASS |
 | 24 | ENC1 message encrypted with a different key is not relayed or translated | PASS |

@@ -260,6 +260,9 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
             });
     }
 
+    // The feed starts empty on every launch: the previous session's history.jsonl is dropped
+    // at startup so a restart never shows old messages (or re-processes them from a stale id).
+    let _ = std::fs::write(config::history_path(), "");
     let history = HistoryStore::load(&config::history_path(), cfg.history_max.max(50));
     let next_id = history.entries().iter().map(|e| e.id).max().unwrap_or(0);
     let engine = Engine {

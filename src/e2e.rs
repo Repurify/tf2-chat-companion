@@ -751,20 +751,27 @@ pub fn run() -> i32 {
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::ApplyConfig(Box::new(cfg.clone()))));
     std::thread::sleep(Duration::from_millis(300));
 
-    // ---- 13. restart: history persists, old log lines are not replayed ---------------
+    // ---- 13. restart: the feed is cleared, old log lines are not replayed -------------
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::Shutdown));
     std::thread::sleep(Duration::from_millis(400));
-    let store = HistoryStore::load(&crate::config::history_path(), 500);
-    let sent_entries = store.entries().iter().filter(|e| e.status == "sent").count();
+    let store_before = HistoryStore::load(&crate::config::history_path(), 500);
+    let sent_entries = store_before.entries().iter().filter(|e| e.status == "sent").count();
     let say_before = mock.say_commands().len();
     let handle2 = engine::spawn(cfg.clone());
     wait_until(|| snapshot(&handle2).rcon_connected && snapshot(&handle2).monitor.running, 8000);
     std::thread::sleep(Duration::from_millis(1800));
     let replayed = mock.say_commands().len() - say_before;
+    let store_after = HistoryStore::load(&crate::config::history_path(), 500);
     c.check(
-        "restart: history kept, old console.log lines are not processed again",
-        store.len() >= 8 && sent_entries >= 2 && replayed == 0,
-        format!("history entries={}, sent={}, replayed commands after restart={}", store.len(), sent_entries, replayed),
+        "restart: feed is cleared (history.jsonl emptied at startup), old console.log lines not replayed",
+        sent_entries >= 2 && store_after.len() == 0 && replayed == 0,
+        format!(
+            "before: entries={}, sent={} | after: entries={}, replayed={}",
+            store_before.len(),
+            sent_entries,
+            store_after.len(),
+            replayed
+        ),
     );
     let _ = handle2.tx.send(EngineMsg::Ui(UiCmd::Shutdown));
 
