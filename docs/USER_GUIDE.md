@@ -1,0 +1,207 @@
+# User guide — TF2 Chat Translator
+
+The app has four pages — **Translator**, **Commands**, **Encryption**, **Settings**.
+
+## 1. Install
+
+1. Copy `TF2 Chat Translator.exe` anywhere (no installer needed).
+2. Double-click it. On first run it looks for Team Fortress 2 in the usual Steam libraries
+   and pre-fills the `console.log` path.
+3. Settings, history, cache and logs live in `%APPDATA%\TF2ChatTranslator\`
+   (`config.json`, `history.jsonl`, `cache.json`, `names.json`, `app.log`). Nothing is
+   written into the TF2 folder.
+
+## 2. TF2 requirements
+
+The app reads chat from `console.log` and sends chat over the game's **client RCON**.
+
+| Requirement | How |
+|---|---|
+| Client RCON listening | In `autoexec.cfg`: `ip 0.0.0.0`, `hostport 27015`, `rcon_password "yourpassword"`, `net_start` — and `-usercon` in Steam launch options. |
+| Console log updating | `-condebug` in Steam launch options (optional but recommended). The app also sends `con_logfile console.log` over RCON when it connects, after map loads, and when the log goes idle. |
+| Party chat readable | Nothing needed — the app sends `tf_mm_partyclient_debug 1` over RCON automatically (session-only client cvar). |
+
+* Launch options example: `-usercon -condebug -console`
+* The app never edits `autoexec.cfg` or Steam launch options.
+* TF2 accepts **one RCON connection**: close other RCON tools while the translator runs.
+
+## 3. Settings → RCON
+
+Sidebar → **Settings**, first section *Team Fortress 2 · Client RCON*:
+
+- **RCON address** — `0.0.0.0` (default) or `127.0.0.1`; both mean this PC. The wildcard
+  `0.0.0.0` is a listen address and is mapped to `127.0.0.1` for the connection.
+  **port** — `27015` (your `hostport`).
+- **RCON password** — your `rcon_password` (tick *show* to see it). Stored DPAPI-encrypted
+  for your Windows user; never logged. **Test** runs a one-shot auth + echo test,
+  **Reconnect** forces a new connection.
+- **TF2 folder** — e.g. `C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2`
+  (*Auto-detect*), **console.log** — `<TF2>\tf\console.log` (*Default*).
+- **Keep console logging + party-chat log enabled for this session** — sends
+  `con_logfile console.log` and `tf_mm_partyclient_debug 1` over RCON on connect / map loads.
+
+Press **Apply** (top-right, appears when something changed) to save. The top bar shows
+`Log monitoring · TF2 running · RCON connected` and the active provider.
+
+## 4. How translation works
+
+- Every chat line is language-detected offline. **English (your target language) and short
+  undetermined slang are skipped** — they are never translated or relayed.
+- Foreign-language messages from public, team or party chat are translated and relayed into
+  **party chat** by default, as `[RU] Player123: Hello, how are you?`.
+- If the translation is longer than one TF2 chat message (127 chars, byte-aware), it is split
+  after translation and sent as a numbered group:
+  `[RU] Player123 (1/2): …` then `[RU] Player123 (2/2): …` — in order, never interleaved with
+  another player's group.
+- Your own output is never translated again; duplicates are suppressed.
+- The app's own chat lines and the `say` replies are paced under TF2's chat throttle
+  (default 1.2 s gap, plus ≥1.35 s after your own chat line).
+
+Configurable in **Settings → Translation**:
+- **Provider** (see §7), **Target language** (used for incoming translations and `/auto`).
+- **Incoming chat**: Public / Team / Party checkboxes + *Translate automatically*.
+- **Relay to**: Off / Party chat / Team chat / Public chat.
+- **Morse**: *Decode incoming Morse*, *Relay decoded Morse*.
+
+## 5. Chat commands
+
+Type these in TF2 chat (**public, team or party** — the local player's own chat lines are
+recognised) or in the box under the Translator feed (nothing is echoed into chat that way).
+
+| Command | Result |
+|---|---|
+| `/ru Hello, how are you?` | translates into Russian, sends to **public** chat |
+| `/ru-team Hello`, `/ru-party Hello` | same, to team / party chat |
+| `/fr`, `/de`, `/es`, `/it`, `/pt`, `/pl`, `/tr`, `/ja`, `/ko`, `/zh`, `/ar`, `/nl`, `/sv`, `/uk`, `/en`, … | any registered language code (`/languages`) |
+| `/auto <text>` | detects the source language, translates into your target language (public; `-team` / `-party` suffix works) |
+| `/detect <text>` | shows the detected language, sends nothing |
+| `/morse hello` | International Morse → public chat (`/morse-team`, `/morse-party` also) |
+| `/decode .... . .-.. .-.. ---` | decodes Morse, sends nothing |
+| `/encrypt <text>` | encrypts with your shared key and sends the `ENC1.` token (`/encrypt-team`, `/encrypt-party` also) |
+| `/decrypt <ENC1…>` | decrypts a token with your shared key and shows the text, sends nothing |
+| `/languages` | lists language codes |
+| `/help` | command reference |
+
+### Sticky mode (`+` / `-`)
+
+Type a `+` command once and every message you type afterwards — in TF2 chat or in the feed
+box — is sent that way until you type the matching `-` command. Slash commands still work
+while sticky mode is on.
+
+| Command | Result |
+|---|---|
+| `+ru` … `-ru` | every message you type is translated into Russian and sent to **public** chat |
+| `+ru-team` … `-ru-team` | same, sent to team chat (`+ru-party` for party chat) |
+| `+<code>` | any language code: `+en`, `+ja`, `+de`, `+es-party`, … |
+| `+morse` … `-morse` | every message you type is sent as Morse code (`+morse-team`, `+morse-party`) |
+| `+encrypt` … `-encrypt` | every message is sent as an `ENC1.` token (`+encrypt-team`, `+encrypt-party`) |
+| `+auto` … `-auto` | detects the source language and translates into your target language |
+
+Notes: the literal `+ru` line stays in whichever chat you typed it in (TF2 sends it before the
+app sees it — use the feed box to avoid that). Ordinary chat such as `+rep`, `+1` or `-_-` is
+never treated as a toggle. The sticky mode resets when the app closes; the top bar shows
+`STICKY +ru → public` while it is active.
+
+Notes:
+- Suffix `-team`, `-party` or `-public` works on every sending command
+  (`/fr-team bonjour`, `/auto-party good night`, `/morse-team sos`).
+- Only these commands exist. `/exec`, `/rcon_password` or any other `/…` text is ignored and
+  never sent anywhere or executed. Plain text without a slash typed in the Translator feed
+  box is sent as-is to the outgoing channel.
+- Because the app reads your own chat lines, **a command typed in TF2 chat is visible in that
+  channel as an ordinary message** before the result is posted. Use the Translator feed box
+  if you don't want the command text to appear in chat.
+- Party chat commands require you to actually be in a party (otherwise `say_party` has
+  nowhere to go).
+- Replies appear ~1.5 s after the command on purpose (TF2's chat throttle drops messages
+  sent faster). If you queue several, the queue strip at the top of the Translator page
+  shows progress with Pause / Resume / Clear.
+
+## 6. Morse
+
+Morse is handled through chat commands and automatic decoding — there is no separate Morse
+panel in the app:
+
+- Outgoing: `/morse <text>` sends the International Morse code to public chat
+  (`/morse-team`, `/morse-party` also). A–Z, 0–9, standard punctuation, `/` between words,
+  case-insensitive. `HELLO WORLD` → `.... . .-.. .-.. --- / .-- --- .-. .-.. -..`.
+- Incoming: a chat line that looks like Morse (valid tokens only, enough structure) is
+  decoded and relayed as `[MORSE DECODED] Player123: HELLO`. Disable in Settings → Morse.
+  `/decode <morse>` decodes a code locally.
+
+## 7. Encryption (shared key)
+
+Sidebar → **Encryption**. Two people set the **same shared key** in their apps — type one or
+press **Generate** (24 characters in 6 groups, e.g. `K7QM-3XPD-…`), then press **Apply**.
+The page shows a **fingerprint** (`AB12-CD34`): if it matches on both sides you typed the
+same key. The key is stored DPAPI-encrypted and never logged.
+
+- `/encrypt meet at spawn` → encrypts with the shared key and sends `ENC1.<base64url>` to
+  public chat (`/encrypt-team`, `/encrypt-party` also work).
+  ChaCha20-Poly1305, key = SHA-256 of the shared key, random 12-byte nonce per message.
+- Any app with the same key detects the `ENC1.` token in incoming chat, decrypts it, shows
+  the plaintext in the Translator feed and relays `[ENC] Name: text` to your relay channel
+  (party chat by default) when *Relay decrypted incoming messages* is on.
+- `/decrypt ENC1.…` decrypts a token locally (nothing is sent).
+- Tokens are never sent to translation providers and never treated as Morse.
+- A message with a different key (or tampered ciphertext) fails authentication: nothing is
+  relayed or translated; the feed shows "could not be decrypted".
+- Limit: the token must fit one TF2 chat message — about 60 characters of plaintext.
+  Longer messages are refused with a clear message before anything is sent.
+
+## 8. The app pages
+
+- **Translator** — the live feed of everything the app saw or sent (newest first).
+  - Search box + channel filter (*All channels / Public / Team / Party*) + *Clear feed*.
+  - Each entry: language tag (or OUT), player, channel, time, delivery status, the original
+    text and `→ translation`. **Details** expands the complete text and every sent segment
+    (and a Retry button for failed entries).
+  - Bottom: **Message or /command…** input + **Send** — same commands as chat, without
+    touching TF2 chat.
+  - Top: queue strip when messages are waiting (progress, Pause/Resume, Clear).
+  - A status line under the input shows the last engine notice (e.g. "Sent привет to public").
+- **Commands** — the command reference: language commands (every valid code), `/auto`, `/detect`, `/morse`, `/decode`, `/encrypt`, `/decrypt`, `/languages`, `/help`, the `-team` / `-party` / `-public` suffixes and where to type them.
+- **Encryption** — shared key, fingerprint, relay toggle, usage notes.
+- **Settings** — RCON / TF2 folder, Translation (provider + key, target language, incoming
+  channels, relay destination, Morse options), Commands (chat commands, min gap),
+  About & updates (version, *Check for updates* / *Update & restart*, debug log, data folder).
+
+## 9. Updates
+
+On startup (and via *Check for updates*) the app asks the GitHub releases API
+(`Repurify/tf2-chat-translator`) for the latest release. When the tag is newer than the
+running version a **Update & restart** button appears in the sidebar and in
+Settings → About & updates (with an orange ping dot on the Settings nav item); it downloads
+the release `.exe`, swaps the running executable in place and restarts. `*.exe.old` is
+removed on the next start. The check is anonymous — it needs a public repository/releases.
+
+## 10. Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| "Timed out waiting for the RCON auth response" | Another RCON tool is connected (TF2 allows one client). Close it, press Reconnect. Check RCON password/port. |
+| RCON offline / refused | TF2 not running, `-usercon` missing, or `autoexec.cfg` did not start RCON (`ip 0.0.0.0`, `hostport 27015`, `rcon_password`, `net_start`). |
+| Console log says file not found | Set TF2 folder (*Auto-detect*) or the `console.log` path. Add `-condebug` to launch options. |
+| Chat works but commands do nothing | Your message must come from your own player line in `console.log`. In party chat you must be in a party; the app sends `tf_mm_partyclient_debug 1` automatically when RCON is connected. Check *Run /commands typed in TF2 chat* is ticked. |
+| Command reply doesn't appear immediately | TF2's chat throttle — the app waits ~1.5 s, and longer after a burst. Watch the queue strip. |
+| Party chat messages show as `[U:1:…]` names | The SteamID couldn't be resolved yet; the RCON `status` list resolves players on your server (cached in `names.json`). |
+| Nothing translated from party chat | Party chat is only visible with `tf_mm_partyclient_debug 1` (sent automatically); requires RCON connected. |
+| Translations fail | Check your internet connection / API key. Failed translations are kept in the feed with a Retry button and nothing incomplete is sent. |
+| Log stopped updating | The app re-issues `con_logfile console.log` on idle and map load; if it persists add `-condebug` to launch options. |
+
+## 11. Privacy and security
+
+- No telemetry, no accounts, no Steam credentials. Chat text is sent only to the translation
+  provider you selected (or nowhere if translation is off).
+- RCON password, provider API keys and the encryption key are stored DPAPI-encrypted for the
+  current Windows user, masked in the UI, never logged.
+- The app never modifies game files, never injects into the game, never runs arbitrary
+  console commands received from chat, and strips/replaces quotes and control characters
+  before sending any `say`/`say_team`/`say_party` command.
+- Console log content is never uploaded; only individual messages are sent to the
+  translation provider for translation.
+
+## 12. Uninstall
+
+Delete `TF2 Chat Translator.exe` and the folder `%APPDATA%\TF2ChatTranslator`. Nothing else
+is touched (no registry keys, no game files, no cfg edits).

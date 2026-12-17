@@ -1,0 +1,717 @@
+//! End-to-end test of the real engine against a mock TF2 RCON server and a temporary
+//! console.log. Runs in an isolated data directory (APPDATA is redirected to a temp folder),
+//! so it never touches the user's config, history, chat or running game.
+//!
+//! Run with: `tf2ct e2e`
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::config::AppConfig;
+use crate::engine::{self, EngineHandle, EngineMsg, SharedState, UiCmd};
+use crate::history::HistoryStore;
+
+struct Checker {
+    pass: u32,
+    fail: u32,
+}
+
+impl Checker {
+    fn check(&mut self, name: &str, ok: bool, detail: impl AsRef<str>) {
+        let d = detail.as_ref();
+        if ok {
+            self.pass += 1;
+            println!("[PASS] {name}{}", if d.is_empty() { String::new() } else { format!(" - {d}") });
+        } else {
+            self.fail += 1;
+            println!("[FAIL] {name} - {d}");
+        }
+    }
+}
+
+struct MockState {
+    commands: Mutex<Vec<String>>,
+    connections: AtomicUsize,
+    /// When > 0, the mock closes the connection after replying to this many more commands.
+    drop_countdown: AtomicUsize,
+}
+
+struct MockRcon {
+    port: u16,
+    state: Arc<MockState>,
+}
+
+impl MockRcon {
+    fn start() -> Result<Self, String> {
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let state = Arc::new(MockState {
+            commands: Mutex::new(Vec::new()),
+            connections: AtomicUsize::new(0),
+            drop_countdown: AtomicUsize::new(0),
+        });
+        let st = state.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                match stream {
+                    Ok(s) => {
+                        let st2 = st.clone();
+                        std::thread::spawn(move || handle_conn(s, st2));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Ok(MockRcon { port, state })
+    }
+
+    fn commands(&self) -> Vec<String> {
+        self.state.commands.lock().unwrap().clone()
+    }
+
+    fn say_commands(&self) -> Vec<String> {
+        self.commands()
+            .into_iter()
+            .filter(|c| c.starts_with("say ") || c.starts_with("say_team ") || c.starts_with("say_party "))
+            .collect()
+    }
+
+    fn set_drop_after(&self, n: usize) {
+        self.state.drop_countdown.store(n, Ordering::SeqCst);
+    }
+}
+
+fn write_packet(s: &mut TcpStream, id: i32, ptype: i32, body: &str) -> std::io::Result<()> {
+    let bytes = body.as_bytes();
+    let size = (8 + bytes.len() + 2) as i32;
+    s.write_all(&size.to_le_bytes())?;
+    s.write_all(&id.to_le_bytes())?;
+    s.write_all(&ptype.to_le_bytes())?;
+    s.write_all(bytes)?;
+    s.write_all(&[0, 0])?;
+    s.flush()
+}
+
+fn read_full(s: &mut TcpStream, buf: &mut [u8]) -> bool {
+    let mut n = 0;
+    let start = Instant::now();
+    while n < buf.len() {
+        match s.read(&mut buf[n..]) {
+            Ok(0) => return false,
+            Ok(k) => n += k,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
+                if start.elapsed() > Duration::from_secs(40) {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn handle_conn(mut s: TcpStream, state: Arc<MockState>) {
+    let _ = s.set_read_timeout(Some(Duration::from_millis(150)));
+    state.connections.fetch_add(1, Ordering::SeqCst);
+    loop {
+        let mut hdr = [0u8; 4];
+        if !read_full(&mut s, &mut hdr) {
+            return;
+        }
+        let size = i32::from_le_bytes(hdr);
+        if !(10..=65536).contains(&size) {
+            return;
+        }
+        let mut payload = vec![0u8; size as usize];
+        if !read_full(&mut s, &mut payload) {
+            return;
+        }
+        let id = i32::from_le_bytes(payload[0..4].try_into().unwrap());
+        let ptype = i32::from_le_bytes(payload[4..8].try_into().unwrap());
+        let body_end = payload[8..].iter().position(|&b| b == 0).unwrap_or(payload.len() - 8);
+        let body = String::from_utf8_lossy(&payload[8..8 + body_end]).to_string();
+        if ptype == 3 {
+            let ok = body == "e2e-pass";
+            let _ = write_packet(&mut s, if ok { id } else { -1 }, 0, "");
+            let _ = write_packet(&mut s, if ok { id } else { -1 }, 2, "");
+            if !ok {
+                return;
+            }
+        } else if ptype == 2 {
+            state.commands.lock().unwrap().push(body.clone());
+            let _ = write_packet(&mut s, id, 0, "");
+            let cd = state.drop_countdown.load(Ordering::SeqCst);
+            if cd > 0 {
+                state.drop_countdown.store(cd - 1, Ordering::SeqCst);
+                if cd == 1 {
+                    // Simulate the game closing the RCON connection mid-delivery.
+                    std::thread::sleep(Duration::from_millis(80));
+                    return;
+                }
+            }
+        } else {
+            let _ = write_packet(&mut s, id, 0, "");
+        }
+    }
+}
+
+fn no_progress(s: &str) -> String {
+    format!("{}...", s.chars().take(90).collect::<String>())
+}
+
+fn append_lines(log: &Path, lines: &[&str]) {
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
+    for l in lines {
+        writeln!(f, "{l}").unwrap();
+    }
+    f.flush().unwrap();
+}
+
+fn snapshot(handle: &EngineHandle) -> SharedState {
+    handle.shared.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+fn wait_until<F: Fn() -> bool>(f: F, timeout_ms: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    while Instant::now() < deadline {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    f()
+}
+
+pub fn run() -> i32 {
+    let tmp = std::env::temp_dir().join(format!("tf2ct-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    // Redirect the app data directory (config/history/cache) to the temp folder.
+    std::env::set_var("APPDATA", &tmp);
+    let log_path: PathBuf = tmp.join("console.log");
+    std::fs::write(&log_path, "").unwrap();
+    // Pre-seed the SteamID → name cache so party-chat tests do not depend on the Steam
+    // community XML endpoint.
+    let data_dir = tmp.join("TF2ChatTranslator");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(
+        data_dir.join("names.json"),
+        r#"{"U:1:11111":"PartyPal","U:1:22222":"TestPlayer"}"#,
+    )
+    .unwrap();
+
+    let mock = match MockRcon::start() {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("could not start mock RCON: {e}");
+            return 1;
+        }
+    };
+    println!("== TF2 Chat Translator end-to-end test (mock RCON on port {}, temp log {}) ==", mock.port, log_path.display());
+
+    let mut cfg = AppConfig::default();
+    cfg.console_log = log_path.to_string_lossy().to_string();
+    cfg.rcon_host = "127.0.0.1".into();
+    cfg.rcon_port = mock.port;
+    cfg.set_rcon_password("e2e-pass").unwrap();
+    cfg.provider_primary = "google".into();
+    cfg.provider_fallback = true;
+    cfg.min_interval_ms = 250;
+    cfg.burst_max = 8;
+    cfg.burst_window_ms = 1000;
+    cfg.queue_max = 40;
+    cfg.relay_enabled = true;
+    cfg.relay_channel = "party".into();
+    cfg.out_channel = "public".into();
+    cfg.own_name = "TestPlayer".into();
+    cfg.morse_auto = true;
+    cfg.morse_relay = true;
+    cfg.dedupe_window_ms = 150;
+    cfg.echo_suppress_window_ms = 15000;
+    cfg.set_encryption_key("e2e-shared-key").unwrap();
+    cfg.encrypt_relay = true;
+    let _ = cfg.save();
+    let handle = engine::spawn(cfg.clone());
+    let mut c = Checker { pass: 0, fail: 0 };
+
+    // ---- 1. connection + monitor -----------------------------------------------------
+    let connected = wait_until(|| {
+        let s = snapshot(&handle);
+        s.rcon_connected && s.monitor.running
+    }, 8000);
+    let s = snapshot(&handle);
+    c.check(
+        "engine connects RCON and starts console monitor",
+        connected,
+        format!("rcon_connected={} monitor={} rcon_detail={}", s.rcon_connected, s.monitor.running, s.rcon_detail),
+    );
+
+    // ---- 2. incoming Russian -> translation -> say_party relay ------------------------
+    append_lines(&log_path, &["Влад :  Привет, как дела?"]);
+    let got = wait_until(|| !mock.say_commands().is_empty(), 15000);
+    let first = mock.say_commands().first().cloned().unwrap_or_default();
+    c.check(
+        "incoming Russian is detected, translated and relayed to party chat",
+        got && first.starts_with("say_party \"[RU] Влад: ") && first.ends_with('"') && first.len() > 30,
+        no_progress(&first),
+    );
+    let relayed_text = first
+        .trim_start_matches("say_party \"")
+        .trim_end_matches('"')
+        .to_string();
+
+    // ---- 3. incoming English is not translated ---------------------------------------
+    let say_before = mock.say_commands().len();
+    let skipped_before = snapshot(&handle).counters.english_skipped;
+    append_lines(&log_path, &["Player :  hello everyone, how are you doing today"]);
+    std::thread::sleep(Duration::from_millis(1500));
+    let skipped_after = snapshot(&handle).counters.english_skipped;
+    c.check(
+        "incoming English is skipped (not translated)",
+        mock.say_commands().len() == say_before && skipped_after > skipped_before,
+        format!("skipped {} -> {}", skipped_before, skipped_after),
+    );
+
+    // ---- 4. duplicate lines are collapsed --------------------------------------------
+    let say_before = mock.say_commands().len();
+    append_lines(&log_path, &["DupGuy :  Привет, как дела?", "DupGuy :  Привет, как дела?"]);
+    std::thread::sleep(Duration::from_millis(2500));
+    let dup_cmds = mock.say_commands().len() - say_before;
+    c.check("duplicate console lines produce one relay", dup_cmds == 1, format!("{dup_cmds} commands sent"));
+
+    // ---- 5. loop prevention: own output echoed back is never translated --------------
+    let say_before = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &[
+            &format!("TestPlayer :  {relayed_text}"),
+            &format!("OtherGuy :  {relayed_text}"),
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    c.check(
+        "loop prevention: relayed output is not translated again",
+        mock.say_commands().len() == say_before,
+        format!("{} new commands", mock.say_commands().len() - say_before),
+    );
+
+    // ---- 6. incoming Morse is decoded and relayed ------------------------------------
+    let say_before = mock.say_commands().len();
+    append_lines(&log_path, &["MorseGuy :  .... . .-.. .-.. ---"]);
+    let morse_ok = wait_until(|| mock.say_commands().len() > say_before, 5000);
+    let morse_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
+    c.check(
+        "incoming Morse is decoded and relayed to party chat",
+        morse_ok && morse_cmd == "say_party \"[MORSE DECODED] MorseGuy: HELLO\"",
+        no_progress(&morse_cmd),
+    );
+
+    // ---- 7. /ru outgoing command ------------------------------------------------------
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/ru Good night, see you tomorrow".into())));
+    let ru_ok = wait_until(|| mock.say_commands().len() > say_before, 15000);
+    let ru_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
+    let ru_body = ru_cmd.trim_start_matches("say \"").trim_end_matches('"');
+    let has_cyrillic = ru_body.chars().any(|ch| ('\u{0400}'..='\u{04FF}').contains(&ch));
+    c.check(
+        "/ru translates and sends to public chat with correct quotes",
+        ru_ok && ru_cmd.starts_with("say \"") && has_cyrillic && !ru_cmd.starts_with("say \"/ru"),
+        no_progress(&ru_cmd),
+    );
+
+    // ---- 8. /morse outgoing command ---------------------------------------------------
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/morse HELLO".into())));
+    let m_ok = wait_until(|| mock.say_commands().len() > say_before, 5000);
+    let m_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
+    c.check("/morse encodes and sends publicly", m_ok && m_cmd == "say \".... . .-.. .-.. ---\"", no_progress(&m_cmd));
+
+    // ---- 8b. /commands typed in TF2's own chat are executed ---------------------------
+    let say_before = mock.say_commands().len();
+    append_lines(&log_path, &["TestPlayer :  /morse SOS", "TestPlayer :  /exec quit", "TestPlayer :  just chatting with my team"]);
+    std::thread::sleep(Duration::from_millis(2500));
+    let own_cmds: Vec<String> = mock.say_commands().into_iter().skip(say_before).collect();
+    c.check(
+        "own-player chat command /morse SOS runs; /exec and plain chat are ignored",
+        own_cmds.len() == 1 && own_cmds[0] == "say \"... --- ...\"",
+        format!("{own_cmds:?}"),
+    );
+
+    // ---- 8c. channel-suffixed commands (/morse-team, /morse-party) --------------------
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/morse-team SOS".into())));
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/morse-party HELLO".into())));
+    let suffixes_ok = wait_until(|| mock.say_commands().len() >= say_before + 2, 6000);
+    std::thread::sleep(Duration::from_millis(300));
+    let suff: Vec<String> = mock.say_commands().into_iter().skip(say_before).collect();
+    c.check(
+        "/morse-team sends to team chat, /morse-party to party chat",
+        suffixes_ok && suff.iter().any(|c| c == "say_team \"... --- ...\"") && suff.iter().any(|c| c == "say_party \".... . .-.. .-.. ---\""),
+        format!("{suff:?}"),
+    );
+
+    // ---- 8d. party chat via the tf_mm_partyclient_debug log lines ----------------------
+    let say_before = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &["[PartyClientDbg] [Chat] [U:1:11111] [k_eTFPartyChatType_MemberChat (1)]: Привет, как дела?"],
+    );
+    let party_ok = wait_until(
+        || mock.say_commands().iter().skip(say_before).any(|c| c.starts_with("say_party \"[RU] PartyPal: ")),
+        15000,
+    );
+    let party_cmd = mock.say_commands().into_iter().skip(say_before).next().unwrap_or_default();
+    c.check(
+        "party chat (debug log line) is translated and relayed with the resolved persona name",
+        party_ok,
+        no_progress(&party_cmd),
+    );
+
+    // Learn our own SteamID from our own party-chat echo, then run a command typed in party chat.
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/morse-party SOS".into())));
+    let sent = wait_until(|| mock.say_commands().len() > say_before, 5000);
+    let sent_cmd = mock.say_commands().into_iter().skip(say_before).next().unwrap_or_default();
+    std::thread::sleep(Duration::from_millis(200));
+    // The GC echoes our own party chat message back through the party client debug log.
+    append_lines(
+        &log_path,
+        &["[PartyClientDbg] [Chat] [U:1:22222] [k_eTFPartyChatType_MemberChat (1)]: ... --- ..."],
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    let say_before2 = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &["[PartyClientDbg] [Chat] [U:1:22222] [k_eTFPartyChatType_MemberChat (1)]: /morse HELLO"],
+    );
+    let own_party_cmd = wait_until(|| mock.say_commands().len() > say_before2, 8000);
+    let own_party_out = mock.say_commands().into_iter().skip(say_before2).next().unwrap_or_default();
+    c.check(
+        "own /command typed in party chat runs (own SteamID learned from the party echo)",
+        sent && sent_cmd == "say_party \"... --- ...\"" && own_party_cmd && own_party_out == "say \".... . .-.. .-.. ---\"",
+        format!("echo={sent_cmd:?} own-party-cmd={own_party_out:?}"),
+    );
+
+    // ---- 8e. shared-key encryption (/encrypt + incoming ENC1) --------------------------
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/encrypt meet at spawn".into())));
+    let enc_sent = wait_until(|| mock.say_commands().len() > say_before, 6000);
+    let enc_cmd = mock.say_commands().into_iter().skip(say_before).next().unwrap_or_default();
+    let enc_token = enc_cmd
+        .strip_prefix("say \"")
+        .map(|x| x.trim_end_matches('"'))
+        .unwrap_or("");
+    let enc_ok = enc_token.starts_with("ENC1.")
+        && crate::crypto::decrypt("e2e-shared-key", enc_token)
+            .map(|p| p == "meet at spawn")
+            .unwrap_or(false);
+    c.check(
+        "/encrypt sends an ENC1 token that decrypts with the same shared key",
+        enc_sent && enc_ok,
+        format!("{enc_cmd:?}"),
+    );
+
+    // Same command typed in TF2 chat itself (own-player line in console.log).
+    let say_before = mock.say_commands().len();
+    append_lines(&log_path, &["TestPlayer :  /encrypt typed in chat"]);
+    let chat_enc = wait_until(|| mock.say_commands().len() > say_before, 6000);
+    let chat_enc_cmd = mock.say_commands().into_iter().skip(say_before).next().unwrap_or_default();
+    let chat_token = chat_enc_cmd
+        .strip_prefix("say \"")
+        .map(|x| x.trim_end_matches('"'))
+        .unwrap_or("");
+    let chat_enc_ok = chat_token.starts_with("ENC1.")
+        && crate::crypto::decrypt("e2e-shared-key", chat_token)
+            .map(|p| p == "typed in chat")
+            .unwrap_or(false);
+    c.check(
+        "own-player chat line /encrypt is accepted and sends a decryptable ENC1 token",
+        chat_enc && chat_enc_ok,
+        format!("{chat_enc_cmd:?}"),
+    );
+
+    // ---- 8c. Sticky mode: +morse-team / -morse-team, +encrypt-party -------------------
+    let say_before = mock.say_commands().len();
+    append_lines(&log_path, &["TestPlayer :  +morse-team"]);
+    let sticky_on = wait_until(|| snapshot(&handle).sticky == "+morse \u{2192} team", 6000);
+    c.check(
+        "own chat line +morse-team enables sticky mode (sends nothing by itself)",
+        sticky_on && mock.say_commands().len() == say_before,
+        format!("sticky={:?} sent={}", snapshot(&handle).sticky, mock.say_commands().len().saturating_sub(say_before)),
+    );
+
+    append_lines(&log_path, &["TestPlayer :  sos now"]);
+    let sticky_say = wait_until(|| mock.say_commands().len() > say_before, 8000);
+    let sticky_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
+    c.check(
+        "sticky +morse-team sends the next own chat message as Morse to team chat",
+        sticky_say && sticky_cmd.starts_with("say_team \"... --- ..."),
+        no_progress(&sticky_cmd),
+    );
+
+    let say_before = mock.say_commands().len();
+    append_lines(&log_path, &["TestPlayer :  /morse HELLO"]);
+    let slash_bypass = wait_until(
+        || mock.say_commands().iter().skip(say_before).any(|c| c == "say \".... . .-.. .-.. ---\""),
+        8000,
+    );
+    c.check(
+        "slash commands still work while sticky mode is on",
+        slash_bypass,
+        no_progress(&mock.say_commands().get(say_before).cloned().unwrap_or_default()),
+    );
+
+    append_lines(&log_path, &["TestPlayer :  -morse-team"]);
+    let sticky_off = wait_until(|| snapshot(&handle).sticky.is_empty(), 6000);
+    let say_before = mock.say_commands().len();
+    append_lines(&log_path, &["TestPlayer :  just chatting again"]);
+    std::thread::sleep(Duration::from_millis(1600));
+    c.check(
+        "own chat line -morse-team turns sticky mode off (own chat is skipped again)",
+        sticky_off && mock.say_commands().len() == say_before,
+        format!("sticky={:?} extra={}", snapshot(&handle).sticky, mock.say_commands().len().saturating_sub(say_before)),
+    );
+
+    // sticky toggled from the feed compose box
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("+encrypt-party".into())));
+    let sticky_enc = wait_until(|| snapshot(&handle).sticky == "+encrypt \u{2192} party", 4000);
+    append_lines(&log_path, &["TestPlayer :  meet at spawn"]);
+    let enc_say = wait_until(|| mock.say_commands().len() > say_before, 8000);
+    let enc_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
+    let enc_tok = enc_cmd.strip_prefix("say_party \"").map(|x| x.trim_end_matches('"')).unwrap_or("");
+    let enc_ok = enc_tok.starts_with("ENC1.")
+        && crate::crypto::decrypt("e2e-shared-key", enc_tok).map(|p| p == "meet at spawn").unwrap_or(false);
+    c.check(
+        "sticky +encrypt-party (from the feed box) encrypts own chat messages to party chat",
+        sticky_enc && enc_say && enc_ok,
+        no_progress(&enc_cmd),
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("-encrypt-party".into())));
+    let enc_off = wait_until(|| snapshot(&handle).sticky.is_empty(), 4000);
+    c.check(
+        "compose box -encrypt-party turns sticky mode off",
+        enc_off,
+        format!("sticky={:?}", snapshot(&handle).sticky),
+    );
+
+    let say_before = mock.say_commands().len();
+    let their_token = crate::crypto::encrypt("e2e-shared-key", "enemy heavy at the bridge").unwrap();
+    let their_line = format!("EnemyPal :  {their_token}");
+    append_lines(&log_path, &[their_line.as_str()]);
+    let dec_ok = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c.starts_with("say_party \"[ENC] EnemyPal: enemy heavy at the bridge"))
+        },
+        6000,
+    );
+    let dec_cmd = mock.say_commands().into_iter().skip(say_before).next().unwrap_or_default();
+    c.check(
+        "incoming ENC1 message is decrypted and relayed to party chat as [ENC] Name: text",
+        dec_ok,
+        no_progress(&dec_cmd),
+    );
+
+    // Wrong key: the message must not be relayed and no translation may happen.
+    let say_before = mock.say_commands().len();
+    let foreign_token = crate::crypto::encrypt("someone-elses-key", "secret stuff").unwrap();
+    let foreign_line = format!("OtherPal :  {foreign_token}");
+    append_lines(&log_path, &[foreign_line.as_str()]);
+    std::thread::sleep(Duration::from_millis(1200));
+    let wrong_key_quiet = mock.say_commands().len() == say_before;
+    c.check(
+        "ENC1 message encrypted with a different key is not relayed or translated",
+        wrong_key_quiet,
+        format!("extra say commands: {}", mock.say_commands().len().saturating_sub(say_before)),
+    );
+
+    // ---- 8d. identity retry: short "oui" must become "yes" ----------------------------
+    // Google's auto-detect labels "oui" as English and returns it unchanged; the engine then
+    // retries with the offline-detected source (fr) and gets the real translation.
+    let say_before = mock.say_commands().len();
+    append_lines(&log_path, &["FrenchPal :  oui"]);
+    let oui_ok = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c.to_lowercase().contains("say_party \"[fr] frenchpal: yes"))
+        },
+        15000,
+    );
+    let oui_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
+    c.check(
+        "short 'oui' is translated to 'yes' (identity retry with detected source)",
+        oui_ok,
+        no_progress(&oui_cmd),
+    );
+
+    // ---- 9. utility commands never reach the game ------------------------------------
+    let say_before = mock.say_commands().len();
+    let mut notices: Vec<String> = Vec::new();
+    let send_and_get_notice = |input: &str| -> String {
+        let seq_before = snapshot(&handle).notice_seq;
+        let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput(input.to_string())));
+        wait_until(|| snapshot(&handle).notice_seq > seq_before, 4000);
+        snapshot(&handle).notice
+    };
+    notices.push(send_and_get_notice("/decode .... . .-.. .-.. ---"));
+    notices.push(send_and_get_notice("/detect hola amigo"));
+    notices.push(send_and_get_notice("/help"));
+    notices.push(send_and_get_notice("/exec quit"));
+    notices.push(send_and_get_notice("/rcon_password hunter2"));
+    std::thread::sleep(Duration::from_millis(300));
+    c.check(
+        "/decode returns HELLO",
+        notices[0].contains("HELLO"),
+        no_progress(&notices[0]),
+    );
+    c.check("/detect reports Spanish", notices[1].contains("Spanish"), no_progress(&notices[1]));
+    c.check("/help lists commands", notices[2].contains("/morse") && notices[2].contains("/auto"), "");
+    c.check(
+        "unknown /exec and /rcon_password are rejected and never sent",
+        notices[3].contains("Unknown command") && notices[4].contains("Unknown command") && mock.say_commands().len() == say_before,
+        format!("exec='{}' rcon='{}'", no_progress(&notices[3]), no_progress(&notices[4])),
+    );
+
+    // ---- 10. multi-part delivery, arrival order, no interleaving ---------------------
+    let say_before = mock.say_commands().len();
+    let long_ru = "Привет, друзья! Мы собираемся играть на другом сервере сегодня вечером, и мы очень хотим, чтобы ты присоединился к нам. Мы будем ждать тебя возле точки появления. Пожалуйста, напиши нам, когда будешь готов.";
+    append_lines(
+        &log_path,
+        &[
+            &format!("LongPlayer :  {long_ru}"),
+            "SecondPlayer :  Tu veux jouer avec nous?",
+            "ThirdPlayer :  Kommst du mit uns spielen?",
+        ],
+    );
+    let done = wait_until(|| snapshot(&handle).queue.is_empty() && mock.say_commands().len() > say_before, 25000);
+    std::thread::sleep(Duration::from_millis(400));
+    let batch: Vec<String> = mock.say_commands().into_iter().skip(say_before).collect();
+    let n_long = batch.iter().take_while(|c| c.contains("[RU] LongPlayer")).count();
+    let inner = |c: &str| -> String {
+        c.trim_start_matches("say_party \"")
+            .trim_start_matches("say_team \"")
+            .trim_start_matches("say \"")
+            .trim_end_matches('"')
+            .to_string()
+    };
+    // Every outgoing chat text must respect TF2's documented 127-character limit (ours also
+    // applies a 4-character safety margin and the UTF-8 byte budget).
+    let limits_ok = batch.iter().all(|c| {
+        let b = inner(c);
+        b.chars().count() <= 127 && b.len() <= 127
+    });
+    let order_ok = batch.len() == n_long + 2
+        && n_long >= 2
+        && batch[..n_long].iter().enumerate().all(|(i, c)| c.contains(&format!("({}/{})", i + 1, n_long)))
+        && batch[n_long].starts_with("say_party \"[FR] SecondPlayer: ")
+        && batch[n_long + 1].starts_with("say_party \"[DE] ThirdPlayer: ")
+        && limits_ok;
+    c.check(
+        "concurrent players: complete multi-part group first, arrival order kept, chunks not interleaved",
+        done && order_ok,
+        format!(
+            "batch of {}: first group {n_long} parts, then FR, then DE -> {}",
+            batch.len(),
+            batch.iter().take(4).map(|c| no_progress(c)).collect::<Vec<_>>().join(" | ")
+        ),
+    );
+    if n_long >= 2 {
+        println!(
+            "       chat text lengths (chars/bytes): {:?}",
+            batch[..n_long].iter().map(|c| { let b = inner(c); (b.chars().count(), b.len()) }).collect::<Vec<_>>()
+        );
+    }
+
+    // ---- 11. disconnect mid-delivery, preserve group, resume without duplicates ------
+    let say_before = mock.say_commands().len();
+    mock.set_drop_after(1);
+    let long_en = "/fr Good evening everyone, we are going to play on another server tonight and we would really like you to join us there. We will wait for you near the spawn point, so please tell us when you are ready to come and play with us.";
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput(long_en.into())));
+    let interrupted = wait_until(|| snapshot(&handle).interrupted, 20000);
+    let during = mock.say_commands().len() - say_before;
+    let queued = snapshot(&handle).queue.len();
+    c.check(
+        "RCON disconnect mid-delivery is detected and the queue pauses",
+        interrupted && during <= 2 && queued >= 1,
+        format!("interrupted={interrupted}, {during} command(s) before loss, {queued} group(s) preserved"),
+    );
+    // Resume: reconnects automatically (2 s retry) and continues from the next segment.
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::ResumeQueue));
+    let resumed = wait_until(|| {
+        let s = snapshot(&handle);
+        !s.interrupted && s.queue.is_empty() && mock.say_commands().len() >= say_before + 2
+    }, 25000);
+    std::thread::sleep(Duration::from_millis(400));
+    let after: Vec<String> = mock.say_commands().into_iter().skip(say_before).collect();
+    let bodies: Vec<String> = after.iter().map(|c| c.trim_start_matches("say \"").trim_end_matches('"').to_string()).collect();
+    let total_unique = {
+        let mut b = bodies.clone();
+        b.sort();
+        b.dedup();
+        b.len()
+    };
+    let no_dup = total_unique == bodies.len();
+    // Outgoing messages are never numbered ((1/2) counters are only for relayed incoming
+    // messages in party chat); the resumed segments must simply be plain, distinct chunks.
+    let plain_ok = bodies.len() >= 2 && bodies.iter().all(|b| !b.starts_with('(') && b.len() > 20);
+    c.check(
+        "resume after reconnect sends only the remaining segments, no duplicates, unnumbered",
+        resumed && no_dup && plain_ok,
+        format!("{after:?}"),
+    );
+
+    // ---- 12. translation failure: nothing incomplete is sent -------------------------
+    let mut broken = cfg.clone();
+    broken.provider_primary = "deepl".into();
+    broken.provider_fallback = false;
+    broken.deepl_key_dpapi = None;
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::ApplyConfig(Box::new(broken))));
+    std::thread::sleep(Duration::from_millis(400));
+    let say_before = mock.say_commands().len();
+    let failed_before = snapshot(&handle).counters.failed;
+    append_lines(&log_path, &["FailGuy :  Это сообщение не должно отправиться"]);
+    let failed = wait_until(|| snapshot(&handle).counters.failed > failed_before, 12000);
+    std::thread::sleep(Duration::from_millis(600));
+    let err_notice = snapshot(&handle).notice;
+    c.check(
+        "translation failure: no incomplete output sent, failure recorded",
+        failed && mock.say_commands().len() == say_before && snapshot(&handle).queue.is_empty(),
+        format!("notice: {}", no_progress(&err_notice)),
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::ApplyConfig(Box::new(cfg.clone()))));
+    std::thread::sleep(Duration::from_millis(300));
+
+    // ---- 13. restart: history persists, old log lines are not replayed ---------------
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::Shutdown));
+    std::thread::sleep(Duration::from_millis(400));
+    let store = HistoryStore::load(&crate::config::history_path(), 500);
+    let sent_entries = store.entries().iter().filter(|e| e.status == "sent").count();
+    let say_before = mock.say_commands().len();
+    let handle2 = engine::spawn(cfg.clone());
+    wait_until(|| snapshot(&handle2).rcon_connected && snapshot(&handle2).monitor.running, 8000);
+    std::thread::sleep(Duration::from_millis(1800));
+    let replayed = mock.say_commands().len() - say_before;
+    c.check(
+        "restart: history kept, old console.log lines are not processed again",
+        store.len() >= 8 && sent_entries >= 2 && replayed == 0,
+        format!("history entries={}, sent={}, replayed commands after restart={}", store.len(), sent_entries, replayed),
+    );
+    let _ = handle2.tx.send(EngineMsg::Ui(UiCmd::Shutdown));
+
+    println!("\nE2E summary: {} passed, {} failed", c.pass, c.fail);
+    let _ = mock.state.connections.load(Ordering::SeqCst);
+    if c.fail == 0 {
+        0
+    } else {
+        1
+    }
+}

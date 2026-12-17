@@ -1,0 +1,127 @@
+# TF2 Chat Translator
+
+A lightweight Windows companion app for Team Fortress 2 that reads your live game's chat, translates foreign-language messages into English and relays them into your party chat with the speaker's name — and lets you post translations and Morse code back into public, team or party chat with simple `/commands` typed right in TF2's chat box.
+
+Built with Rust + egui/eframe. Single executable, no installer, no injected DLL, no game-file modifications.
+
+- **Executable:** `TF2 Chat Translator.exe` (copy of `target/release/tf2-chat-translator.exe`)
+- **Data folder:** `%APPDATA%\TF2ChatTranslator\` (`config.json`, `history.jsonl`, `cache.json`, `names.json`, `app.log`)
+- **CLI test tool:** `target/release/tf2ct.exe` (`selftest`, `e2e`, `replay`)
+
+## What it does
+
+1. **Automatic incoming translation** — every chat line is language-detected offline (whatlang + Cyrillic refinement). Foreign-language messages (public, team or party) are translated into your target language (English by default) and relayed to your party chat (configurable) as:
+
+   `[RU] Player123: Hello, how are you?`
+
+   English and short undetermined slang (`gg`, `ok`, `lol`) are skipped — never translated, never relayed. Usernames are never translated. The app's own output is never re-processed (fingerprint echo suppression + source classification), so no translation loops.
+
+2. **Long messages** — the complete message is translated first, then split into numbered parts, sentence-first, then word boundaries, then grapheme boundaries (CJK), always counting prefix + `(i/n)` + UTF-8 bytes against TF2's 127-character chat limit:
+
+   `[RU] Player123 (1/2): Hello! We're going to play on another server.`
+   `[RU] Player123 (2/2): Would you like to join us?`
+
+   Groups are sent whole and in order; concurrent players' groups never interleave.
+
+3. **Chat commands typed in TF2** — messages from your own player are read from the console log (public/team chat directly, party chat via `tf_mm_partyclient_debug 1`) and recognised as commands:
+
+   | Command | Effect |
+   |---|---|
+   | `/ru Hello, how are you?` | translate to Russian, send to public chat |
+   | `/ru-team Hello`, `/ru-party Hello` | same, to team chat / party chat |
+   | `/fr`, `/de`, `/es`, `/it`, `/pt`, `/pl`, `/tr`, `/ja`, `/ko`, `/zh`, `/ar`, `/nl`, `/sv`, `/uk`, `/en`, … | any language in the registry (short codes; `-team`/`-party`/`-public` suffix on all sending commands) |
+   | `/auto <text>` | detect source language and translate into the configured target |
+   | `/detect <text>` | show the detected language (nothing is sent) |
+   | `/morse <text>` | encode to International Morse and send to public chat (`/morse-team`, `/morse-party` too) |
+   | `/decode <morse>` | decode Morse (nothing is sent) |
+   | `/encrypt <text>` | encrypt with the shared key and send the `ENC1.` token (`/encrypt-team`, `/encrypt-party` too) |
+   | `/decrypt <ENC1…>` | decrypt a token locally (nothing is sent) |
+   | `/languages` / `/help` | reference in-app (nothing is sent) |
+
+   **Sticky mode** — put `+` in front of a command token and every message you type afterwards (TF2 chat or the feed box) is sent that way until you type the matching `-`:
+   `+ru` / `-ru` (every message → Russian, public chat), `+ru-team`, `+ru-party`, `+morse`, `+morse-team`, `+morse-party`, `+encrypt`, `+encrypt-team`, `+auto`, any `+<code>`; the top bar shows `STICKY +ru → public` while active. Slash commands still work meanwhile, and ordinary chat like `+rep` or `+1` is not treated as a toggle.
+
+   Only explicitly supported commands are recognised; `/exec`, `/rcon_password` and any other chat text are never executed. Unknown slash messages are ignored.
+
+   The same commands can also be typed into the box under the Translator feed (or into TF2 chat) - the feed box doesn't echo the command text into any chat channel.
+
+4. **Morse system** — full International Morse encoder/decoder (A–Z, 0–9, standard punctuation, `/` word separator, case-insensitive). Incoming Morse in chat (`.... . .-.. .-.. ---`) is detected with structural confidence checks, decoded and relayed as `[MORSE DECODED] Player123: HELLO` (can be disabled).
+
+5. **Shared-key encryption** — set the same secret key on two installs (Encryption page: type one, or *Generate key*, compare the key fingerprint). `/encrypt <message>` posts `ENC1.<base64url>` (ChaCha20-Poly1305, key = SHA-256 of the shared key) to chat; the other app decrypts it, shows the text and relays it to party chat as `[ENC] Name: text`. `/decrypt <ENC1…>` decodes a token locally. Tokens are never translated or Morse-processed, and messages with a wrong key are ignored. One token fits one TF2 chat message (~60 chars of plaintext).
+
+
+6. **Auto-update** — on startup the app asks the GitHub releases API for the latest release; when a newer tag exists an **Update & restart** button appears (sidebar + General Settings → Updates). It downloads the release `.exe`, swaps the running executable in place (`*.exe.old`) and restarts. *Check for updates* is in General Settings.
+
+7. **Reliability** — incremental `console.log` tailing with rotation/truncation detection, persistent last-processed position (no replay of old lines), duplicate suppression, translation cache, provider fallback chain, message/translation/send queues, grouped delivery with pause/resume/discard/retry, configurable rate limiting tuned to TF2's real chat throttle, disconnect handling (stops mid-group, resumes without duplicates), full history of complete messages and all segments.
+
+## First-time setup (3 steps)
+
+1. **Launch options** — add `-usercon -condebug` to TF2 in Steam (the app also re-enables logging over RCON at connect and on map loads, so `-condebug` is optional if RCON is up). Your `autoexec.cfg` must start the client RCON: `ip 0.0.0.0`, `hostport 27015`, `rcon_password "…"`, `net_start` (as it already does on this machine).
+2. **Start TF2 normally**, then start `TF2 Chat Translator.exe`.
+3. Open **Settings** (sidebar) → *Team Fortress 2 · Client RCON*:
+   - **RCON address**: `0.0.0.0` (or `127.0.0.1`) — wildcard is mapped to `127.0.0.1` for the socket; **port** `27015`
+   - **RCON password**: your `rcon_password` (press **Test**, then **Apply** top-right)
+   The password is stored DPAPI-encrypted for your Windows user and never logged.
+
+Detailed instructions, provider setup and troubleshooting: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
+
+## Build from source
+
+Requirements: Windows 10/11, Rust stable (`cargo`), MSVC build tools.
+
+```
+cargo build --release --bin tf2-chat-translator
+cargo test                        # unit tests
+cargo build --release --bin tf2ct
+target/release/tf2ct.exe e2e      # 31-check end-to-end suite (mock RCON, temp log, live translation)
+target/release/tf2ct.exe replay "C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2\tf\console.log"
+```
+
+Dependencies: `eframe`/`egui` 0.31 (UI), `serde`/`serde_json`, `chrono`, `ureq` (HTTP, rustls), `whatlang` (offline language detection), `unicode-segmentation`, `windows-sys` (DPAPI), `chacha20poly1305` + `sha2` + `base64` + `getrandom` (shared-key chat encryption).
+
+## Project layout
+
+```
+src/
+  main.rs / lib.rs        entry points
+  app.rs                  minimal egui UI: Translator, Commands, Encryption, Settings
+  engine.rs               state machine: pipeline, queues, rate limiter, echo suppression,
+                          group delivery, SteamID→name resolution, logging upkeep
+  config.rs               AppConfig, DPAPI secret storage, TF2 auto-detection
+  chat.rs                 console.log line parser (public/team/dead/party-debug formats)
+  commands.rs             slash command parser + reference text
+  lang.rs                 language registry + offline detection + Cyrillic refinement
+  translate.rs            providers (Google free endpoint, DeepL, LibreTranslate),
+                          input-limit pre-splitting, persistent cache, fallback to Google
+  morse.rs                International Morse encoder/decoder + detection
+  crypto.rs               shared-key ChaCha20-Poly1305 encryption for /encrypt, /decrypt
+  updater.rs              GitHub release check + in-place exe swap (Update & restart)
+  segment.rs              127-char/UTF-8-byte segmentation, prefixes, numbering
+  monitor.rs              incremental console.log tailer (rotation/truncation aware)
+  rcon.rs                 Source RCON TCP client (multi-packet replies, auth, timeouts)
+  history.rs              history.jsonl store
+  theme.rs                theme/fonts (system Segoe UI + YaHei/Gothic/Malgun for CJK)
+  selftest.rs / e2e.rs    CLI self-tests
+  bin/tf2ct.rs            test/replay CLI
+docs/
+  RESEARCH.md             technical research: integration methods, limits, party chat path
+  TEST_REPORT.md          what was tested, how, results, limitations
+  USER_GUIDE.md           setup, commands, providers, troubleshooting
+```
+
+## Documentation
+
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — installation, RCON setup, commands, providers, troubleshooting
+- [docs/RESEARCH.md](docs/RESEARCH.md) — confirmed TF2 capabilities and limits, RCON, console log formats, party chat research, translation options
+- [docs/TEST_REPORT.md](docs/TEST_REPORT.md) — unit tests, end-to-end suite and live in-game test results
+
+## Known limitations
+
+- **Party chat** is not written to `console.log` by TF2 itself. The app enables `tf_mm_partyclient_debug 1` (a plain client cvar) which makes TF2 log party chat lines `[PartyClientDbg] [Chat] [U:1:…] …`; the app parses those and resolves SteamIDs to names via the RCON `status` list. Party chat in a party of one is verified live; a second party member could not be tested.
+- TF2 allows **one RCON client** at a time — close other RCON tools while the translator is connected.
+- **TF2's server-side chat throttle** silently drops messages sent less than ~1 s apart (measured). The app spaces output and accounts for your own chat lines; replies therefore appear ~1.5 s after you type a command, and bursts may wait ~5 s.
+- The default translation provider is Google's free web endpoint (no key, unofficial). For guaranteed availability configure DeepL or a self-hosted LibreTranslate (which is also the offline/Argos route). DeepL and LibreTranslate code paths are implemented but were not exercised against live keys in the test environment.
+- Argos Translate is not bundled as a Python dependency; offline translation is supported through `libretranslate` pointed at a local instance (which can use Argos models).
+- The Steam Community profile XML fallback for SteamID→name can be rate-limited (HTTP 429); the RCON `status` list is the primary source.
+- Encrypted `/encrypt` messages are one TF2 chat message each (~60 characters of plaintext per token); longer messages are refused before anything is sent.
+- Update checks call the GitHub releases API anonymously: they only find releases once the repository or its releases are public.

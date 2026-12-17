@@ -1,0 +1,281 @@
+//! Parsing of Team Fortress 2 `console.log` chat lines.
+//!
+//! Formats verified against a live TF2 client console.log (December 2026 build):
+//!   `Name :  message`                 public chat
+//!   `(TEAM) Name :  message`          team chat
+//!   `*DEAD* Name :  message`          dead players (public)
+//!   `*DEAD*(TEAM) Name :  message`    dead players (team)
+//!   `(Party) Name :  message`         party chat (party chat is mirrored in the HUD chat)
+//!   `(Voice) Name :  MEDIC!`          voice command - never translated
+//!
+//! The separator between the name and the message is a space, a colon and TWO spaces.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Channel {
+    Public,
+    Team,
+    Party,
+}
+
+impl Channel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Public => "public",
+            Channel::Team => "team",
+            Channel::Party => "party",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Channel::Public => "Public",
+            Channel::Team => "Team",
+            Channel::Party => "Party",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Channel> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "public" | "say" | "all" => Some(Channel::Public),
+            "team" | "say_team" => Some(Channel::Team),
+            "party" | "say_party" => Some(Channel::Party),
+            _ => None,
+        }
+    }
+
+    /// The console command that sends to this channel.
+    pub fn say_command(self) -> &'static str {
+        match self {
+            Channel::Public => "say",
+            Channel::Team => "say_team",
+            Channel::Party => "say_party",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub channel: Channel,
+    pub dead: bool,
+    pub spec: bool,
+    pub player: String,
+    pub text: String,
+    pub raw: String,
+    /// Set for party-chat lines read from the TF2 party-client debug log
+    /// (`tf_mm_partyclient_debug 1`): the raw SteamID3, e.g. `U:1:123456`. The nickname is
+    /// resolved separately by the engine.
+    pub steam_id: Option<String>,
+}
+
+/// Party chat is not printed to the console by the HUD. With the client cvar
+/// `tf_mm_partyclient_debug 1` the party client logs every party chat message (incoming and
+/// the local echo) as:
+///   `[PartyClientDbg] [Chat] [U:1:123456] [k_eTFPartyChatType_MemberChat (1)]: /morse hey`
+fn parse_party_debug_line(raw: &str) -> Option<ChatMessage> {
+    let rest = raw.trim_start().strip_prefix("[PartyClientDbg] [Chat] ")?;
+    let rest = rest.strip_prefix('[')?;
+    let (sid, after) = rest.split_once("] ")?;
+    let after = after.strip_prefix('[')?;
+    let (kind, text) = after.split_once("]: ")?;
+    if !kind.contains("MemberChat") {
+        return None; // join/leave/system party events
+    }
+    let text = text.trim();
+    if text.is_empty() || sid.is_empty() {
+        return None;
+    }
+    Some(ChatMessage {
+        channel: Channel::Party,
+        dead: false,
+        spec: false,
+        player: format!("[{}]", sid),
+        text: text.to_string(),
+        raw: raw.to_string(),
+        steam_id: Some(sid.to_string()),
+    })
+}
+
+/// Parses one console.log line. Returns `None` for anything that is not a text chat message.
+pub fn parse_chat_line(line: &str) -> Option<ChatMessage> {
+    let raw = line.trim_end_matches(['\r', '\n']).to_string();
+    if let Some(m) = parse_party_debug_line(&raw) {
+        return Some(m);
+    }
+    let mut rest: &str = raw.trim_start();
+    let mut channel: Option<Channel> = None;
+    let mut dead = false;
+    let mut spec = false;
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        if guard > 8 {
+            return None;
+        }
+        let lower = rest.to_ascii_lowercase();
+        if let Some(r) = rest.strip_prefix("*DEAD*") {
+            dead = true;
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix("*SPEC*") {
+            spec = true;
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix("(TEAM)") {
+            channel = Some(Channel::Team);
+            rest = r;
+        } else if lower.starts_with("(party)") {
+            channel = Some(Channel::Party);
+            rest = &rest[7..];
+        } else if lower.starts_with("(voice)") {
+            // Voice command lines (e.g. "(Voice) Scout :  MEDIC!") are not typed chat.
+            return None;
+        } else {
+            break;
+        }
+    }
+    // Strip the single space TF2 puts between prefix tags and the name.
+    let rest = rest.strip_prefix(' ').unwrap_or(rest);
+    let sep = rest.find(" :  ")?;
+    let player = rest[..sep].trim();
+    let text = rest[sep + 4..].trim();
+    if player.is_empty() || text.is_empty() {
+        return None;
+    }
+    if player.chars().count() > 80 {
+        return None;
+    }
+    if player.starts_with('#') || player.contains('\t') {
+        return None;
+    }
+    // Console status / server output lines never carry the double-space separator, but guard
+    // against `key :  value`-style lines from other engine messages anyway.
+    let lower_name = player.to_ascii_lowercase();
+    if lower_name.starts_with("account")
+        || lower_name.starts_with("map")
+        || lower_name.starts_with("tags")
+        || lower_name.starts_with("players")
+        || lower_name.starts_with("edicts")
+    {
+        return None;
+    }
+    Some(ChatMessage {
+        channel: channel.unwrap_or(Channel::Public),
+        dead,
+        spec,
+        player: player.to_string(),
+        text: text.to_string(),
+        raw,
+        steam_id: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_public_chat() {
+        let m = parse_chat_line("PlayerOne :  just talking about hats\r").unwrap();
+        assert_eq!(m.channel, Channel::Public);
+        assert_eq!(m.player, "PlayerOne");
+        assert_eq!(m.text, "just talking about hats");
+        assert!(!m.dead && !m.spec);
+    }
+
+    #[test]
+    fn parses_team_and_dead_tags() {
+        let m = parse_chat_line("(TEAM) PlayerTwo :  enemy on blu").unwrap();
+        assert_eq!(m.channel, Channel::Team);
+        assert_eq!(m.player, "PlayerTwo");
+        assert_eq!(m.text, "enemy on blu");
+
+        let m = parse_chat_line("*DEAD*(TEAM) PlayerThree :  spy behind").unwrap();
+        assert_eq!(m.channel, Channel::Team);
+        assert!(m.dead);
+        assert_eq!(m.player, "PlayerThree");
+        assert_eq!(m.text, "spy behind");
+
+        let m = parse_chat_line("*DEAD* Игрок (RU) :  mb u just suck?").unwrap();
+        assert_eq!(m.channel, Channel::Public);
+        assert!(m.dead);
+        assert_eq!(m.player, "Игрок (RU)");
+        assert_eq!(m.text, "mb u just suck?");
+    }
+
+    #[test]
+    fn parses_party_and_spectator_tags() {
+        let m = parse_chat_line("(Party) Friendly :  hello there").unwrap();
+        assert_eq!(m.channel, Channel::Party);
+        assert_eq!(m.player, "Friendly");
+        assert_eq!(m.text, "hello there");
+
+        let m = parse_chat_line("*SPEC* Watcher :  gg").unwrap();
+        assert!(m.spec);
+        assert_eq!(m.player, "Watcher");
+    }
+
+    #[test]
+    fn parses_non_latin_names_and_messages() {
+        let m = parse_chat_line("Игрок :  где пруфы?").unwrap();
+        assert_eq!(m.player, "Игрок");
+        assert_eq!(m.text, "где пруфы?");
+        let m = parse_chat_line("ユーザー :  こんにちは").unwrap();
+        assert_eq!(m.player, "ユーザー");
+        assert_eq!(m.text, "こんにちは");
+    }
+
+    #[test]
+    fn ignores_non_chat_lines() {
+        assert!(parse_chat_line("account : not logged in  (No account specified)").is_none());
+        assert!(parse_chat_line("map     : pl_badwater at: 0 x, 0 y, 0 z").is_none());
+        assert!(parse_chat_line("sementary killed V1 with sniperrifle.").is_none());
+        assert!(parse_chat_line("No caption found for 'scout.no01'").is_none());
+        assert!(parse_chat_line("[ReliableMsg] PartyQueueForMatch started for Party ID 1").is_none());
+        assert!(parse_chat_line("(Voice) Scout :  MEDIC!").is_none());
+        assert!(parse_chat_line("Lobby updated").is_none());
+        assert!(parse_chat_line("").is_none());
+        assert!(parse_chat_line("Bob :  ").is_none());
+        assert!(parse_chat_line("#     44 \"PlayerOne\"         [U:1:100000001]     38:39      122    0 active").is_none());
+    }
+
+    #[test]
+    fn handles_message_containing_colon_and_spaces() {
+        let m = parse_chat_line("Name :  well :  that is odd a :  b").unwrap();
+        assert_eq!(m.player, "Name");
+        assert_eq!(m.text, "well :  that is odd a :  b");
+    }
+
+    #[test]
+    fn parses_party_chat_from_the_party_client_debug_log() {
+        let m = parse_chat_line(
+            "[PartyClientDbg] [Chat] [U:1:123456] [k_eTFPartyChatType_MemberChat (1)]: /morse hey",
+        )
+        .unwrap();
+        assert_eq!(m.channel, Channel::Party);
+        assert_eq!(m.steam_id.as_deref(), Some("U:1:123456"));
+        assert_eq!(m.text, "/morse hey");
+        assert_eq!(m.player, "[U:1:123456]");
+
+        let m = parse_chat_line(
+            "[PartyClientDbg] [Chat] [U:1:42] [k_eTFPartyChatType_MemberChat (1)]: Привет, как дела?",
+        )
+        .unwrap();
+        assert_eq!(m.text, "Привет, как дела?");
+        assert_eq!(m.channel, Channel::Party);
+
+        // System party events are not chat messages.
+        assert!(parse_chat_line(
+            "[PartyClientDbg] [Chat] [U:1:1] [k_eTFPartyChatType_Synthetic_MemberJoin (0)]: joined"
+        )
+        .is_none());
+        // The "Sent party chat:" debug block is not a chat line either.
+        assert!(parse_chat_line("[PartyClientDbg] Sent party chat:").is_none());
+        assert!(parse_chat_line("party_id: 726558816868473").is_none());
+        assert!(parse_chat_line("msg: \"/ru hey\"").is_none());
+    }
+
+    #[test]
+    fn handles_unicode_name_with_symbols() {
+        let m = parse_chat_line("PlayerX :  all i got is 20ref").unwrap();
+        assert_eq!(m.player, "PlayerX");
+        assert_eq!(m.text, "all i got is 20ref");
+    }
+}

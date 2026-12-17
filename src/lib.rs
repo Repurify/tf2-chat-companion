@@ -1,0 +1,20 @@
+//! Library root: every module is shared by the GUI (`tf2-chat-translator`) and the
+//! console diagnostics tool (`tf2ct`).
+
+pub mod app;
+pub mod chat;
+pub mod commands;
+pub mod config;
+pub mod crypto;
+pub mod e2e;
+pub mod engine;
+pub mod history;
+pub mod lang;
+pub mod monitor;
+pub mod morse;
+pub mod rcon;
+pub mod segment;
+pub mod selftest;
+pub mod theme;
+pub mod translate;
+pub mod updater;

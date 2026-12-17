@@ -1,0 +1,313 @@
+//! Slash-command parsing for the companion input (overlay / composition bar / CLI).
+//!
+//! Only explicitly listed commands are recognised. Anything else is reported as unknown and
+//! never reaches the TF2 console.
+
+use crate::lang;
+
+/// Optional `-team` / `-party` / `-public` suffix overriding the outgoing channel of a
+/// sending command. `None` means the configured outgoing channel (public chat by default).
+pub fn parse_channel_suffix(suffix: &str) -> Option<&'static str> {
+    match suffix {
+        "team" => Some("team"),
+        "party" => Some("party"),
+        "public" | "pub" | "global" => Some("public"),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sticky mode ("+ru", "+ru-team", "-ru", "+morse", "+encrypt", "+auto", ...)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StickyKind {
+    Lang(String),
+    Auto,
+    Morse,
+    Encrypt,
+}
+
+impl StickyKind {
+    /// Token without the sign, e.g. `ru`, `auto`, `morse`, `encrypt`.
+    pub fn token(&self) -> &str {
+        match self {
+            StickyKind::Lang(c) => c.as_str(),
+            StickyKind::Auto => "auto",
+            StickyKind::Morse => "morse",
+            StickyKind::Encrypt => "encrypt",
+        }
+    }
+}
+
+/// `+ru`, `+ru-team`, `-morse`, `+encrypt-party`, `+auto`, ...
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StickySpec {
+    pub kind: StickyKind,
+    /// None = the configured default outgoing channel.
+    pub channel: Option<String>,
+    /// true for "+..." (turn on), false for "-..." (turn off).
+    pub on: bool,
+}
+
+/// Parses a sticky-mode toggle. Only a single token is accepted, so ordinary chat such as
+/// "+rep", "+1" or "-_-" is never mistaken for a toggle. Channel suffixes -team/-party/-public
+/// are allowed on both the + and the - form.
+pub fn parse_sticky(input: &str) -> Option<StickySpec> {
+    let t = input.trim();
+    let (on, rest) = if let Some(r) = t.strip_prefix('+') {
+        (true, r)
+    } else if let Some(r) = t.strip_prefix('-') {
+        (false, r)
+    } else {
+        return None;
+    };
+    if rest.is_empty() || rest.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let low = rest.to_ascii_lowercase();
+    let (base, channel) = match low.rsplit_once('-') {
+        Some((b, c)) if matches!(c, "team" | "party" | "public") => (b.to_string(), Some(c.to_string())),
+        _ => (low.clone(), None),
+    };
+    let kind = match base.as_str() {
+        "auto" => StickyKind::Auto,
+        "morse" => StickyKind::Morse,
+        "encrypt" => StickyKind::Encrypt,
+        other if other.len() == 2 && lang::lookup(other).is_some() => StickyKind::Lang(other.to_string()),
+        _ => return None,
+    };
+    Some(StickySpec { kind, channel, on })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// `/ru text`, `/fr-team text`, ... - translate to that language and send to the channel.
+    Lang { code: String, text: String, channel: Option<String> },
+    /// `/auto text` - detect the source language, translate into the configured target language.
+    Auto { text: String, channel: Option<String> },
+    /// `/detect text` - show the detected language, send nothing.
+    Detect { text: String },
+    /// `/morse text`, `/morse-team text`, ... - encode text to Morse and send it.
+    Morse { text: String, channel: Option<String> },
+    /// `/decode ....` - decode Morse locally, send nothing.
+    Decode { text: String },
+    /// `/encrypt text` - encrypt with the shared key and send the ENC1 token to the channel.
+    Encrypt { text: String, channel: Option<String> },
+    /// `/decrypt ENC1.…` - decrypt an ENC1 token locally, send nothing.
+    Decrypt { text: String },
+    Languages,
+    Help,
+    Unknown { name: String },
+    /// Plain text without a leading slash - sent as-is to the configured outgoing channel.
+    Plain { text: String },
+    Empty,
+}
+
+pub const SUPPORTED_SHORT_COMMANDS: &[&str] =
+    &["ru", "fr", "de", "es", "it", "pt", "pl", "tr", "ja", "ko", "zh", "ar", "nl", "sv", "uk", "en"];
+
+pub fn parse(input: &str) -> Command {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Command::Empty;
+    }
+    if !trimmed.starts_with('/') {
+        return Command::Plain { text: trimmed.to_string() };
+    }
+    let without = &trimmed[1..];
+    let (head, rest) = match without.find(char::is_whitespace) {
+        Some(i) => (&without[..i], without[i..].trim()),
+        None => (without, ""),
+    };
+    let name = head.to_ascii_lowercase();
+    let text = rest.to_string();
+    // `/morse-team hello`, `/ru-party hi`, `/fr-public bonjour` -> base command + channel override.
+    let (base, channel) = match name.rsplit_once('-') {
+        Some((b, suffix)) => match parse_channel_suffix(suffix) {
+            Some(ch) => (b.to_string(), Some(ch.to_string())),
+            None => (name.clone(), None),
+        },
+        None => (name.clone(), None),
+    };
+    match base.as_str() {
+        "auto" => Command::Auto { text, channel },
+        "morse" => Command::Morse { text, channel },
+        "encrypt" => Command::Encrypt { text, channel },
+        "detect" if channel.is_none() => Command::Detect { text },
+        "decode" if channel.is_none() => Command::Decode { text },
+        "decrypt" if channel.is_none() => Command::Decrypt { text },
+        "languages" | "langs" if channel.is_none() => Command::Languages,
+        "help" | "?" if channel.is_none() => Command::Help,
+        other => {
+            if other.len() == 2 && other.chars().all(|c| c.is_ascii_alphabetic()) && lang::lookup(other).is_some() {
+                Command::Lang { code: other.to_string(), text, channel }
+            } else {
+                Command::Unknown { name: head.to_string() }
+            }
+        }
+    }
+}
+
+/// Reference text shown by `/help` and on the Morse / Live Translator pages.
+pub fn help_text() -> String {
+    let mut codes: Vec<String> = SUPPORTED_SHORT_COMMANDS
+        .iter()
+        .map(|c| format!("/{c} {}", lang::language_name(c)))
+        .collect();
+    codes.sort();
+    let extra: Vec<&str> = lang::LANGUAGES
+        .iter()
+        .filter(|l| !SUPPORTED_SHORT_COMMANDS.contains(&l.code))
+        .map(|l| l.code)
+        .collect();
+    format!(
+        "TF2 Chat Translator commands\n\
+         ----------------------------------------\n\
+         /<code> <message>   Translate <message> into that language and send it to public chat\n\
+         /<code>-team <msg>  Same, but send the translation to team chat (/<code>-party for party chat)\n\
+         /auto <message>     Detect the source language and translate into the configured target\n\
+         /detect <message>   Show the detected language (nothing is sent)\n\
+         /morse <message>    Convert to Morse code and send publicly\n\
+         /morse-team <msg>   Convert to Morse and send to team chat (/morse-party for party chat)\n\
+         /decode <morse>     Decode Morse code (nothing is sent)\n\
+         /encrypt <msg>      Encrypt with your shared key and send the ENC1 token publicly\n\
+         /encrypt-team <m>   Same, to team chat (/encrypt-party for party chat)\n\
+         /decrypt <ENC1...>  Decrypt an ENC1 token with your shared key (nothing is sent)\n\
+         /languages          List available languages\n\
+         /help               Show this reference\n\
+         Sticky mode: type +ru (or +ru-team / +ru-party, +morse, +morse-team, +encrypt, +auto,\n\
+         any /<code>) once, then every message you type is sent that way until you type -ru\n\
+         (or the matching -morse / -encrypt / -auto ...). Slash commands still work meanwhile.\n\
+         Text without a slash is sent as typed to the configured outgoing channel.\n\n\
+         Language codes: {}\n\
+         Also available: {}",
+        codes.join(", "),
+        extra.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_language_commands() {
+        assert_eq!(parse("/ru Hello, how are you?"), Command::Lang { code: "ru".into(), text: "Hello, how are you?".into(), channel: None });
+        assert_eq!(parse("/FR bonjour"), Command::Lang { code: "fr".into(), text: "bonjour".into(), channel: None });
+        assert_eq!(parse("/ja こんにちは"), Command::Lang { code: "ja".into(), text: "こんにちは".into(), channel: None });
+        for code in ["ru", "fr", "de", "es", "it", "pt", "pl", "tr", "ja", "ko", "zh", "ar", "nl", "sv", "uk", "en"] {
+            match parse(&format!("/{code} test message")) {
+                Command::Lang { code: c, text, channel } => {
+                    assert_eq!(c, code);
+                    assert_eq!(text, "test message");
+                    assert_eq!(channel, None);
+                }
+                other => panic!("{code}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn parses_encryption_commands() {
+        assert_eq!(
+            parse("/encrypt hello there"),
+            Command::Encrypt { text: "hello there".into(), channel: None }
+        );
+        assert_eq!(
+            parse("/encrypt-team hello"),
+            Command::Encrypt { text: "hello".into(), channel: Some("team".into()) }
+        );
+        assert_eq!(
+            parse("/encrypt-party meet up"),
+            Command::Encrypt { text: "meet up".into(), channel: Some("party".into()) }
+        );
+        assert_eq!(parse("/decrypt ENC1.abcdef"), Command::Decrypt { text: "ENC1.abcdef".into() });
+        assert!(matches!(parse("/decrypt-team x"), Command::Unknown { .. }));
+        assert!(matches!(parse("/encryption"), Command::Unknown { .. }));
+    }
+
+    #[test]
+    fn parses_channel_suffixed_commands() {
+        assert_eq!(parse("/morse-team hello"), Command::Morse { text: "hello".into(), channel: Some("team".into()) });
+        assert_eq!(parse("/morse-party hello"), Command::Morse { text: "hello".into(), channel: Some("party".into()) });
+        assert_eq!(parse("/morse-public hello"), Command::Morse { text: "hello".into(), channel: Some("public".into()) });
+        assert_eq!(parse("/ru-team hello there"), Command::Lang { code: "ru".into(), text: "hello there".into(), channel: Some("team".into()) });
+        assert_eq!(parse("/fr-party bonjour"), Command::Lang { code: "fr".into(), text: "bonjour".into(), channel: Some("party".into()) });
+        assert_eq!(parse("/auto-team good evening"), Command::Auto { text: "good evening".into(), channel: Some("team".into()) });
+        // Suffixes are not valid on non-sending commands.
+        assert!(matches!(parse("/decode-team ...."), Command::Unknown { .. }));
+        assert!(matches!(parse("/help-team"), Command::Unknown { .. }));
+        assert!(matches!(parse("/ru-bogus hi"), Command::Unknown { .. }));
+    }
+
+    #[test]
+    fn parses_utility_commands() {
+        assert_eq!(parse("/auto bonjour"), Command::Auto { text: "bonjour".into(), channel: None });
+        assert_eq!(parse("/detect hola amigo"), Command::Detect { text: "hola amigo".into() });
+        assert_eq!(parse("/morse HELLO"), Command::Morse { text: "HELLO".into(), channel: None });
+        assert_eq!(parse("/decode .... ."), Command::Decode { text: ".... .".into() });
+        assert_eq!(parse("/languages"), Command::Languages);
+        assert_eq!(parse("/help"), Command::Help);
+        assert_eq!(parse("  /help  "), Command::Help);
+    }
+
+    #[test]
+    fn plain_and_empty() {
+        assert_eq!(parse("hello world"), Command::Plain { text: "hello world".into() });
+        assert_eq!(parse("   "), Command::Empty);
+    }
+
+    #[test]
+    fn rejects_unknown_and_unsafe_commands() {
+        assert_eq!(parse("/nuke"), Command::Unknown { name: "nuke".into() });
+        assert_eq!(parse("/quit"), Command::Unknown { name: "quit".into() });
+        assert_eq!(parse("/exec autoexec.cfg"), Command::Unknown { name: "exec".into() });
+        assert_eq!(parse("/rcon_password x"), Command::Unknown { name: "rcon_password".into() });
+        assert_eq!(parse("/zz test"), Command::Unknown { name: "zz".into() });
+    }
+
+    #[test]
+    fn parses_sticky_toggles() {
+        let on_ru = parse_sticky("+ru").unwrap();
+        assert!(on_ru.on);
+        assert_eq!(on_ru.kind, StickyKind::Lang("ru".into()));
+        assert_eq!(on_ru.channel, None);
+
+        let ru_team = parse_sticky("+ru-team").unwrap();
+        assert!(ru_team.on);
+        assert_eq!(ru_team.kind, StickyKind::Lang("ru".into()));
+        assert_eq!(ru_team.channel.as_deref(), Some("team"));
+
+        let off_morse = parse_sticky("-morse-party").unwrap();
+        assert!(!off_morse.on);
+        assert_eq!(off_morse.kind, StickyKind::Morse);
+        assert_eq!(off_morse.channel.as_deref(), Some("party"));
+
+        assert_eq!(parse_sticky("+encrypt").unwrap().kind, StickyKind::Encrypt);
+        assert_eq!(parse_sticky("+auto-team").unwrap().kind, StickyKind::Auto);
+        assert!(!parse_sticky("-auto").unwrap().on);
+
+        // ordinary chat is never a toggle
+        assert!(parse_sticky("+rep").is_none());
+        assert!(parse_sticky("+rep nice trader").is_none());
+        assert!(parse_sticky("+1").is_none());
+        assert!(parse_sticky("-_-").is_none());
+        assert!(parse_sticky("+").is_none());
+        assert!(parse_sticky("+ru hello").is_none());
+        assert!(parse_sticky("hello").is_none());
+        assert!(parse_sticky("/ru hello").is_none());
+    }
+
+    #[test]
+    fn help_lists_every_language_command() {
+        let h = help_text();
+        for code in SUPPORTED_SHORT_COMMANDS {
+            assert!(h.contains(&format!("/{code} ")), "help missing /{code}");
+        }
+        assert!(h.contains("/auto"));
+        assert!(h.contains("/morse"));
+        assert!(h.contains("Sticky mode"));
+        assert!(h.contains("+ru"));
+    }
+}

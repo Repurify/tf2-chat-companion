@@ -1,0 +1,10 @@
+# Rust build output
+/target
+
+# Built binaries are attached to GitHub Releases, not committed
+*.exe
+*.exe.old
+*.pdb
+
+# Local scratch
+/diagnostics
