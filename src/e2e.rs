@@ -163,6 +163,24 @@ fn no_progress(s: &str) -> String {
     format!("{}...", s.chars().take(90).collect::<String>())
 }
 
+/// Rough ASCII fold used to simulate TF2 echoing an own translated message with non-ASCII
+/// characters stripped ("français" -> "francais").
+fn ascii_fold(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            other => other,
+        })
+        .collect()
+}
+
 fn append_lines(log: &Path, lines: &[&str]) {
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
     for l in lines {
@@ -552,6 +570,35 @@ pub fn run() -> i32 {
         oui_ok,
         no_progress(&oui_cmd),
     );
+
+    // ---- 8e. echo of own translated message (accents stripped) is not re-sent ------------
+    // Typing "/fr-team you speak french?" sends the French translation once. TF2 then echoes the
+    // sent line back into console.log as an own chat line, with non-ASCII stripped
+    // ("francais"). With sticky mode active, that echo must NOT be translated and sent again
+    // (the "sent 2x" bug).
+    append_lines(&log_path, &["TestPlayer :  +fr-team"]);
+    let sticky_fr = wait_until(|| snapshot(&handle).sticky.starts_with("+fr"), 6000);
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/fr-team you speak french?".into())));
+    let first_sent = wait_until(|| mock.say_commands().len() > say_before, 12000);
+    let first_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
+    let translated = first_cmd
+        .strip_prefix("say_team \"")
+        .map(|x| x.trim_end_matches('"'))
+        .unwrap_or("")
+        .to_string();
+    let say_after_first = mock.say_commands().len();
+    let echo_line = format!("TestPlayer :  {}", ascii_fold(&translated));
+    append_lines(&log_path, &[echo_line.as_str()]);
+    std::thread::sleep(Duration::from_millis(3000));
+    let extra = mock.say_commands().len().saturating_sub(say_after_first);
+    c.check(
+        "own translated message echoed back with accents stripped is not re-sent (sticky on)",
+        sticky_fr && first_sent && !translated.is_empty() && extra == 0,
+        format!("first={first_cmd:?} echo={echo_line:?} extra={extra}"),
+    );
+    append_lines(&log_path, &["TestPlayer :  -fr-team"]);
+    let _ = wait_until(|| snapshot(&handle).sticky.is_empty(), 6000);
 
     // ---- 9. utility commands never reach the game ------------------------------------
     let say_before = mock.say_commands().len();

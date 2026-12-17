@@ -311,8 +311,56 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
     EngineHandle { tx: engine_tx, shared, entries: entry_rx }
 }
 
+/// Folds one char for the echo fingerprint: lowercase Latin letters lose their diacritics and
+/// every other non-alphanumeric char becomes a separator. TF2 has been observed echoing an
+/// own translated message back with the non-ASCII characters stripped ("tu parles français ?"
+/// arrives in console.log as "tu parles francais ?"), so the echo fingerprint must ignore
+/// accents and punctuation or the echo is mistaken for a fresh own chat message (and, with
+/// sticky mode on, re-sent a second time).
+fn fp_fold_push(c: char, out: &mut String) {
+    let lc = c.to_lowercase().next().unwrap_or(c);
+    match lc {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => out.push('a'),
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => out.push('e'),
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => out.push('i'),
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => out.push('o'),
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => out.push('u'),
+        'ý' | 'ÿ' | 'ŷ' => out.push('y'),
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => out.push('c'),
+        'ñ' | 'ń' | 'ņ' | 'ň' => out.push('n'),
+        'ś' | 'ŝ' | 'ş' | 'š' => out.push('s'),
+        'ź' | 'ż' | 'ž' => out.push('z'),
+        'ŕ' | 'ř' => out.push('r'),
+        'ĺ' | 'ļ' | 'ľ' | 'ł' => out.push('l'),
+        'ť' | 'ţ' | 'ŧ' => out.push('t'),
+        'ď' | 'đ' | 'ð' => out.push('d'),
+        'ğ' | 'ĝ' | 'ġ' | 'ģ' => out.push('g'),
+        'ķ' => out.push('k'),
+        'ĥ' | 'ħ' => out.push('h'),
+        'ŵ' => out.push('w'),
+        'ĵ' => out.push('j'),
+        'ё' => out.push('е'),
+        'ß' => out.push_str("ss"),
+        'æ' => out.push_str("ae"),
+        'œ' => out.push_str("oe"),
+        c => out.push(c),
+    }
+}
+
 fn normalize_fp(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    let mut out = String::new();
+    let mut sep = true;
+    for c in text.chars() {
+        let lc = c.to_lowercase().next().unwrap_or(c);
+        if lc.is_alphanumeric() {
+            fp_fold_push(lc, &mut out);
+            sep = false;
+        } else if !sep {
+            out.push(' ');
+            sep = true;
+        }
+    }
+    out.trim_end().to_string()
 }
 
 fn preview_of(text: &str, max_chars: usize) -> String {
@@ -2174,6 +2222,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn echo_fingerprint_ignores_accents_and_punctuation() {
+        // TF2 echoes own translated chat with non-ASCII stripped: "français" -> "francais".
+        assert_eq!(
+            normalize_fp("tu parles français ?"),
+            normalize_fp("tu parles francais ?")
+        );
+        assert_eq!(normalize_fp("wow ça a été envoyé 2x"), normalize_fp("wow ca a ete envoye 2x"));
+        assert_eq!(normalize_fp("d'accord"), normalize_fp("d\u{2019}accord"));
+        assert_eq!(normalize_fp("  Hello,   WORLD!! "), "hello world");
+        // genuinely different text must NOT collide
+        assert_ne!(normalize_fp("bonjour"), normalize_fp("bonsoir"));
+        // Cyrillic stays distinct but case/space folded
+        assert_eq!(normalize_fp("ПРИВЕТ  мир"), normalize_fp("привет мир"));
+    }
+
+    #[test]
     fn say_commands_are_quoted_and_sanitized() {
         assert_eq!(build_say_command(Channel::Public, "Hello, how are you?", true), "say \"Hello, how are you?\"");
         assert_eq!(build_say_command(Channel::Team, "spy behind", true), "say_team \"spy behind\"");
@@ -2213,7 +2277,8 @@ mod tests {
     #[test]
     fn fingerprints_normalize_whitespace_and_case() {
         assert_eq!(normalize_fp("  Hello   WORLD "), "hello world");
-        assert_eq!(normalize_fp("Привет,   как дела?"), "привет, как дела?");
+        // punctuation now becomes a word separator (TF2 may echo text without it)
+        assert_eq!(normalize_fp("Привет,   как дела?"), "привет как дела");
         assert_eq!(normalize_fp("a\nb\tc"), "a b c");
     }
 }
