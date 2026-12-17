@@ -600,6 +600,20 @@ pub fn run() -> i32 {
     append_lines(&log_path, &["TestPlayer :  -fr-team"]);
     let _ = wait_until(|| snapshot(&handle).sticky.is_empty(), 6000);
 
+    // ---- 8f. English mis-detected as Czech ("YES I DO") must not be relayed as [CS] -----
+    // whatlang confidently (0.63) reads short all-caps English like "YES I DO" as Czech; the
+    // translator itself reports English, so the message must be dropped, not relayed.
+    let say_before = mock.say_commands().len();
+    let skipped_before = snapshot(&handle).counters.english_skipped;
+    append_lines(&log_path, &["CapsGuy :  YES I DO"]);
+    let caps_dropped = wait_until(|| snapshot(&handle).counters.english_skipped > skipped_before, 12000);
+    std::thread::sleep(Duration::from_millis(400));
+    c.check(
+        "English mis-detected as Czech (YES I DO) is dropped instead of relayed as [CS]",
+        caps_dropped && mock.say_commands().len() == say_before,
+        format!("dropped={caps_dropped} extra={}", mock.say_commands().len().saturating_sub(say_before)),
+    );
+
     // ---- 9. utility commands never reach the game ------------------------------------
     let say_before = mock.say_commands().len();
     let mut notices: Vec<String> = Vec::new();

@@ -247,6 +247,13 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
                         }
                     }
                 }
+                // Casual chat casing: mirror the original's first letter case in the output.
+                if let Ok(r) = result.as_mut() {
+                    let adjusted = casual_first(r.text.clone(), &job.text);
+                    if adjusted != r.text {
+                        r.text = adjusted;
+                    }
+                }
                 if tx.send(EngineMsg::Translated { id: job.id, result }).is_err() {
                     break;
                 }
@@ -345,6 +352,31 @@ fn fp_fold_push(c: char, out: &mut String) {
         'œ' => out.push_str("oe"),
         c => out.push(c),
     }
+}
+
+/// Chat messages are casual: when the original text starts with a lowercase letter, drop the
+/// capital the translator put at the start of its output ("oui tu dois faire ca" ->
+/// "yes you have to do that"), so relayed translations read like normal chat instead of a
+/// formal sentence. Original starting with a capital (or all caps) leaves the translation as-is.
+fn casual_first(output: String, original: &str) -> String {
+    let first_orig = original.chars().find(|c| c.is_alphabetic());
+    let Some(first_orig) = first_orig else {
+        return output;
+    };
+    if !first_orig.is_lowercase() {
+        return output;
+    }
+    let mut out = String::with_capacity(output.len());
+    let mut done = false;
+    for c in output.chars() {
+        if !done && c.is_alphabetic() {
+            done = true;
+            out.extend(c.to_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn normalize_fp(text: &str) -> String {
@@ -1744,11 +1776,13 @@ impl Engine {
                 if let Some(det) = &res.detected_src {
                     let d = lang::normalize_code(det);
                     if !d.is_empty() && d != "auto" {
-                        if d == target_code && !confident {
-                            // Our offline guess was weak and the translator itself says the text
-                            // was already in the target language (e.g. "nice cliff" guessed as
-                            // Romanian with confidence 0.32): drop it instead of relaying
-                            // "en -> en" to party chat with an [EN] tag.
+                        if d == target_code {
+                            // The translator itself says the text was already in the target
+                            // language: drop it instead of relaying "en -> en" to party chat
+                            // with a foreign tag. This applies whatever the offline detector
+                            // claimed - short English lines are sometimes confidently
+                            // mis-detected (e.g. "YES I DO" as Czech, conf 0.63) and the
+                            // translator is the authority on the real source language.
                             e.src_lang = Some(d);
                             e.status = "skipped".into();
                             e.detail = Some(format!(
@@ -2220,6 +2254,23 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn casual_first_mirrors_source_letter_case() {
+        // lowercase original -> capitalized translation loses its capital
+        assert_eq!(casual_first("Yes you have to do that".into(), "oui tu dois faire ca"), "yes you have to do that");
+        // leading punctuation in the original is skipped to find the first letter
+        assert_eq!(casual_first("Hello there".into(), "...bonjour toi"), "hello there");
+        // capitalized original keeps the translation's capital
+        assert_eq!(casual_first("Bonjour".into(), "Hello"), "Bonjour");
+        assert_eq!(casual_first("Привет".into(), "Привет"), "Привет");
+        // Cyrillic lowercase original lowercases the Cyrillic capital
+        assert_eq!(casual_first("Привет, как дела".into(), "привет, как дела"), "привет, как дела");
+        // translation starting with punctuation: first letter lowered, punctuation untouched
+        assert_eq!(casual_first("«Salut» les amis".into(), "hi guys"), "«salut» les amis");
+        // no letters in the original: output untouched
+        assert_eq!(casual_first("Ok".into(), "123"), "Ok");
+    }
 
     #[test]
     fn echo_fingerprint_ignores_accents_and_punctuation() {
