@@ -715,7 +715,7 @@ impl App {
                 ("/morse <message>", "Convert to International Morse code and send it publicly"),
                 ("/decode <morse>", "Decode Morse code and show the text (nothing is sent)"),
                 ("/encrypt <message>", "Encrypt with your shared key and send an ENC1 token"),
-                ("/decrypt <ENC1…>", "Decrypt an ENC1 token and show the text (nothing is sent)"),
+                ("/decrypt <ENC1…>", "Decrypt an ENC1 token and post the text to party chat as [DEC] text (…-team / …-public override)"),
                 ("/languages", "List available language codes"),
                 ("/help", "Show this command reference"),
             ] {
@@ -813,7 +813,7 @@ impl App {
             ui.label(theme::mono("/encrypt meet at spawn"));
             ui.add(egui::Label::new(faint("encrypts with the shared key and sends an ENC1 token (·-team / -party suffixes work)")).wrap());
             ui.label(theme::mono("/decrypt ENC1.…"));
-            ui.label(faint("decrypts a token you paste, nothing is sent"));
+            ui.label(faint("decrypts a token you paste and posts [DEC] text to party chat so you see it in-game (…-team / …-public override)"));
             ui.add_space(4.0);
             ui.add(egui::Label::new(faint("Both people set the same shared key (compare the fingerprint). Encrypted with ChaCha20-Poly1305, key = SHA-256 of the shared key. A token fits one TF2 chat message (about 60 characters). Incoming ENC1 messages with your key are decrypted and shown as [ENC] Name: text.")).wrap());
             ui.add_space(6.0);

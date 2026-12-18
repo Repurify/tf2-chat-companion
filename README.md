@@ -35,7 +35,7 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
    | `/morse <text>` | encode to International Morse and send to public chat (`/morse-team`, `/morse-party` too) |
    | `/decode <morse>` | decode Morse (nothing is sent) |
    | `/encrypt <text>` | encrypt with the shared key and send the `ENC1.` token (`/encrypt-team`, `/encrypt-party` too) |
-   | `/decrypt <ENC1…>` | decrypt a token locally (nothing is sent) |
+   | `/decrypt <ENC1…>` | decrypt a token and post the text to party chat as `[DEC] …` (`-team` / `-public` override) |
    | `/languages` / `/help` | reference in-app (nothing is sent) |
 
    **Sticky mode** — put `+` in front of a command token and every message you type afterwards (TF2 chat or the feed box) is sent that way until you type the matching `-`:
@@ -47,7 +47,7 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 
 4. **Morse system** — full International Morse encoder/decoder (A–Z, 0–9, standard punctuation, `/` word separator, case-insensitive). Incoming Morse in chat (`.... . .-.. .-.. ---`) is detected with structural confidence checks, decoded and relayed as `[MORSE DECODED] Player123: HELLO` (can be disabled).
 
-5. **Shared-key encryption** — set the same secret key on two installs (Encryption page: type one, or *Generate key*, compare the key fingerprint). `/encrypt <message>` posts `ENC1.<base64url>` (ChaCha20-Poly1305, key = SHA-256 of the shared key) to chat; the other app decrypts it, shows the text and relays it to party chat as `[ENC] Name: text`. `/decrypt <ENC1…>` decodes a token locally. Tokens are never translated or Morse-processed, and messages with a wrong key are ignored. One token fits one TF2 chat message (~60 chars of plaintext).
+5. **Shared-key encryption** — set the same secret key on two installs (Encryption page: type one, or *Generate key*, compare the key fingerprint). `/encrypt <message>` posts `ENC1.<base64url>` (ChaCha20-Poly1305, key = SHA-256 of the shared key) to chat; the other app decrypts it, shows the text and relays it to party chat as `[ENC] Name: text`. `/decrypt <ENC1…>` decodes a token and posts it to party chat as `[DEC] …` (`-team` / `-public` override). Tokens are never translated or Morse-processed, and messages with a wrong key are ignored. One token fits one TF2 chat message (~60 chars of plaintext).
 
 
 6. **Auto-update** — on startup the app asks the GitHub releases API for the latest release; when a newer tag exists an **Update & restart** button appears (sidebar + General Settings → Updates). It downloads the release `.exe`, swaps the running executable in place (`*.exe.old`) and restarts. *Check for updates* is in General Settings.

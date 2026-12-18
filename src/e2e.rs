@@ -452,22 +452,26 @@ pub fn run() -> i32 {
         format!("{chat_enc_cmd:?}"),
     );
 
-    // /decrypt <token> from the feed: must decrypt AND leave a visible "decrypted" feed entry.
+    // /decrypt <token> from the feed: decrypts and posts "[DEC] <text>" to party chat + feed entry.
+    let say_before = mock.say_commands().len();
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput(format!("/decrypt {chat_token}"))));
-    let dec_feed = wait_until(
+    let dec_sent = wait_until(
         || {
-            HistoryStore::load(&crate::config::history_path(), 500)
-                .entries()
+            mock.say_commands()
                 .iter()
-                .any(|e| e.status == "decrypted" && e.channel == "local" && e.translated.as_deref() == Some("typed in chat"))
+                .skip(say_before)
+                .any(|c| c.starts_with("say_party \"[DEC] typed in chat"))
         },
-        4000,
+        8000,
     );
-    let dec_notice = snapshot(&handle).notice;
+    let dec_feed = HistoryStore::load(&crate::config::history_path(), 500)
+        .entries()
+        .iter()
+        .any(|e| e.channel == "party" && e.translated.as_deref().map(|t| t.starts_with("[DEC] typed in chat")).unwrap_or(false));
     c.check(
-        "feed /decrypt decrypts the token and adds a visible decrypted feed entry",
-        dec_feed || (dec_notice.contains("Decrypted: typed in chat") && dec_feed),
-        format!("entry={dec_feed} notice={:?}", no_progress(&dec_notice)),
+        "feed /decrypt decrypts the token, posts [DEC] text to party chat and shows a feed entry",
+        dec_sent && dec_feed,
+        format!("sent={dec_sent} entry={dec_feed}"),
     );
 
     // ---- 8c. Sticky mode: +morse-team / -morse-team, +encrypt-party -------------------

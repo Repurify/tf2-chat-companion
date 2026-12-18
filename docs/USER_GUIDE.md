@@ -78,7 +78,7 @@ recognised) or in the box under the Translator feed (nothing is echoed into chat
 | `/morse hello` | International Morse → public chat (`/morse-team`, `/morse-party` also) |
 | `/decode .... . .-.. .-.. ---` | decodes Morse, sends nothing |
 | `/encrypt <text>` | encrypts with your shared key and sends the `ENC1.` token (`/encrypt-team`, `/encrypt-party` also) |
-| `/decrypt <ENC1…>` | decrypts a token with your shared key and shows the text, sends nothing |
+| `/decrypt <ENC1…>` | decrypts a token with your shared key and posts the text to party chat as `[DEC] …` (`-team` / `-public` override) |
 | `/languages` | lists language codes |
 | `/help` | command reference |
 
@@ -142,7 +142,8 @@ same key. The key is stored DPAPI-encrypted and never logged.
 - Any app with the same key detects the `ENC1.` token in incoming chat, decrypts it, shows
   the plaintext in the Translator feed and relays `[ENC] Name: text` to your relay channel
   (party chat by default) when *Relay decrypted incoming messages* is on.
-- `/decrypt ENC1.…` decrypts a token locally (nothing is sent).
+- `/decrypt ENC1.…` decrypts a token and posts the text to party chat as `[DEC] …` so you see
+  it in-game (`/decrypt-team` / `/decrypt-public` override the channel).
 - Tokens are never sent to translation providers and never treated as Morse.
 - A message with a different key (or tampered ciphertext) fails authentication: nothing is
   relayed or translated; the feed shows "could not be decrypted".

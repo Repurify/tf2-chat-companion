@@ -2051,36 +2051,44 @@ impl Engine {
                     Err(e) => self.set_notice(format!("Encryption failed: {e}"), true),
                 }
             }
-            Command::Decrypt { text } => {
+            Command::Decrypt { text, channel } => {
                 let key = self.cfg.encryption_key();
                 if key.is_empty() {
                     self.set_notice("No encryption key set - open the Encryption page and enter the shared key first", true);
                 } else {
                     match crypto::decrypt(&key, &text) {
                         Ok(plain) => {
-                            // Also record the result as a visible feed entry: the one-line
-                            // notice is easy to miss (especially when /decrypt was typed in
-                            // TF2 chat while the app window is in the background).
+                            // Post the decrypted text to party chat (default; the -team / -public
+                            // suffixes override) as "[DEC] <text>" so the result is visible
+                            // in-game, and show it as a feed entry.
+                            let ch = channel
+                                .as_deref()
+                                .and_then(Channel::from_str)
+                                .unwrap_or(Channel::Party);
+                            let msg = format!("[DEC] {plain}");
                             let id = self.alloc_id();
+                            let plan = segment::plan("", &msg, &self.outgoing_segments());
                             let entry = HistoryEntry {
                                 id,
                                 ts: history::now_ts(),
                                 direction: "out".into(),
                                 player: "You".into(),
-                                channel: "local".into(),
+                                channel: ch.as_str().into(),
                                 original: text.clone(),
-                                translated: Some(plain.clone()),
+                                translated: Some(msg.clone()),
                                 src_lang: None,
                                 tgt_lang: "enc".into(),
-                                status: "decrypted".into(),
+                                status: "queued".into(),
                                 provider: Some("encrypted".into()),
-                                segments: Vec::new(),
-                                relay_channel: None,
-                                detail: Some("Decrypted locally - not sent to chat".into()),
+                                segments: plan.segments.clone(),
+                                relay_channel: Some(ch.as_str().into()),
+                                detail: Some("Decrypted locally and posted to chat".into()),
                                 confidence: None,
                             };
                             self.upsert(entry);
-                            self.set_notice(format!("Decrypted: {plain}"), false);
+                            self.enqueue_placeholder(id, ch, "You".into(), preview_of(&msg, 60));
+                            self.attach_segments(id, ch, plan.segments, preview_of(&msg, 60));
+                            self.set_notice(format!("Decrypted -> {}: {}", ch.label(), preview_of(&msg, 80)), false);
                         }
                         Err(e) => self.set_notice(format!("Decrypt failed: {e}"), true),
                     }

@@ -94,8 +94,9 @@ pub enum Command {
     Decode { text: String },
     /// `/encrypt text` - encrypt with the shared key and send the ENC1 token to the channel.
     Encrypt { text: String, channel: Option<String> },
-    /// `/decrypt ENC1.…` - decrypt an ENC1 token locally, send nothing.
-    Decrypt { text: String },
+    /// `/decrypt ENC1.…` - decrypt an ENC1 token and post `[DEC] <text>` to party chat
+    /// (the `-team` / `-public` suffixes override the channel).
+    Decrypt { text: String, channel: Option<String> },
     Languages,
     Help,
     Unknown { name: String },
@@ -136,7 +137,7 @@ pub fn parse(input: &str) -> Command {
         "encrypt" => Command::Encrypt { text, channel },
         "detect" if channel.is_none() => Command::Detect { text },
         "decode" if channel.is_none() => Command::Decode { text },
-        "decrypt" if channel.is_none() => Command::Decrypt { text },
+        "decrypt" => Command::Decrypt { text, channel },
         "languages" | "langs" if channel.is_none() => Command::Languages,
         "help" | "?" if channel.is_none() => Command::Help,
         other => {
@@ -173,7 +174,7 @@ pub fn help_text() -> String {
          /decode <morse>     Decode Morse code (nothing is sent)\n\
          /encrypt <msg>      Encrypt with your shared key and send the ENC1 token publicly\n\
          /encrypt-team <m>   Same, to team chat (/encrypt-party for party chat)\n\
-         /decrypt <ENC1...>  Decrypt an ENC1 token with your shared key (nothing is sent)\n\
+         /decrypt <ENC1...>  Decrypt an ENC1 token and post the text to party chat as [DEC] text\n\
          /languages          List available languages\n\
          /help               Show this reference\n\
          Sticky mode: type +ru (or +ru-team / +ru-party, +morse, +morse-team, +encrypt, +auto,\n\
@@ -222,8 +223,8 @@ mod tests {
             parse("/encrypt-party meet up"),
             Command::Encrypt { text: "meet up".into(), channel: Some("party".into()) }
         );
-        assert_eq!(parse("/decrypt ENC1.abcdef"), Command::Decrypt { text: "ENC1.abcdef".into() });
-        assert!(matches!(parse("/decrypt-team x"), Command::Unknown { .. }));
+        assert_eq!(parse("/decrypt ENC1.abcdef"), Command::Decrypt { text: "ENC1.abcdef".into(), channel: None });
+        assert_eq!(parse("/decrypt-team ENC1.abcdef"), Command::Decrypt { text: "ENC1.abcdef".into(), channel: Some("team".into()) });
         assert!(matches!(parse("/encryption"), Command::Unknown { .. }));
     }
 
