@@ -714,8 +714,8 @@ impl App {
                 ("/detect <message>", "Show the detected language (nothing is sent)"),
                 ("/morse <message>", "Convert to International Morse code and send it publicly"),
                 ("/decode <morse>", "Decode Morse code and show the text (nothing is sent)"),
-                ("/encrypt <message>", "Encrypt with your shared key and send an ENC1 token"),
-                ("/encrypt-<code> <msg>", "Translate to that language first, then encrypt the translation and send the ENC1 token (e.g. /encrypt-ru, /encrypt-fr-team)"),
+                ("/encrypt <message>", "Encrypt with your shared key and send an ENC1 token. If the token is too long for one TF2 chat line it is split into two or more ENC1 tokens (one chat message each) — every token decrypts on its own"),
+                ("/encrypt-<code> <msg>", "Translate <msg> into that language FIRST, then encrypt the translation and send the ENC1 token. e.g. /encrypt-ru hello → token of «привет». Channel suffix works too: /encrypt-fr-team …"),
                 ("/decrypt <ENC1…>", "Decrypt an ENC1 token and post the text to party chat as [DEC] text (…-team / …-public override)"),
                 ("/languages", "List available language codes"),
                 ("/help", "Show this command reference"),
@@ -733,9 +733,12 @@ impl App {
                 ("/auto-team good night", "Auto-translate to team chat"),
                 ("/morse-party sos", "Morse code to party chat"),
                 ("/encrypt-team meet at spawn", "Encrypted token to team chat"),
+                ("/encrypt-ru-team hello", "Translate to Russian, encrypt the translation, token to team chat (translate + encrypt + channel)"),
+                ("/encrypt-de-party hallo", "Same for German → party chat"),
             ] {
                 ref_row(ui, cmd, desc);
             }
+            ui.add(egui::Label::new(faint("One channel suffix per command: -team, -party or -public (public/pub/global). /encrypt-<code> combines translate + encrypt, then the channel suffix goes at the very end: /encrypt-<code>-team …")).wrap());
             ui.add_space(8.0);
 
             section_heading(ui, "STICKY MODE ( + … / - … )");
@@ -750,13 +753,16 @@ impl App {
                 ("+<code> …", "Any language code: +en, +ja, +de, +es-party, …"),
                 ("+morse  /  -morse", "Every message you type is sent as Morse code to public chat"),
                 ("+morse-team  /  +morse-party", "Morse to team / party chat"),
-                ("+encrypt  /  -encrypt", "Every message you type is sent encrypted as an ENC1 token (public chat)"),
+                ("+encrypt  /  -encrypt", "Every message you type is sent encrypted as an ENC1 token (public chat); long messages are split into several ENC1 tokens"),
                 ("+encrypt-team  /  +encrypt-party", "Encrypted token to team / party chat"),
                 ("+auto  /  -auto", "Every message you type is translated INTO your target language (English by default), guessing the source: \"привет, как дела?\" → \"Hi, how are you?\" — English passes through unchanged"),
                 ("-<anything above>", "Stops the active sticky mode (e.g. -ru, -ru-team, -morse, -encrypt)"),
             ] {
                 ref_row(ui, cmd, desc);
             }
+            ui.add(egui::Label::new(faint(
+                "Only ONE sticky mode at a time: turning on +ru replaces an active +encrypt (last one wins, they do not stack). Type the matching - command to stop.",
+            )).wrap());
             ui.add(egui::Label::new(faint(
                 "Sticky +auto vs +ru:  +ru always outputs Russian, no matter what you type.  +auto always outputs your target language (Settings → Target language, English by default) and detects the source of each message itself - so \"привет, как дела?\" becomes \"Hi, how are you?\" and English text passes through unchanged.  +ru = \"make everything Russian\", +auto = \"make everything English\".",
             )).wrap());
