@@ -200,6 +200,20 @@ pub fn detect(text: &str) -> Option<Detection> {
         }
     }
 
+    // Obvious English chat must never be translated: short slang lines ("so tuff", "bc when u
+    // get a kill u hear a bell sound") get small-confidence foreign guesses from whatlang, and
+    // a single shared word (Italian "so") wins the stopword hints. Enough English evidence
+    // overrides any weak non-English result.
+    if info.script() == Script::Latin && code != "en" {
+        let words = words_of(trimmed);
+        let en_hits = words.iter().filter(|w| EN_WORDS.contains(&w.as_str())).count();
+        if en_hits >= 2 || (en_hits >= 1 && (confidence < 0.62 || words.len() == 1)) {
+            code = "en".to_string();
+            confidence = confidence.max((0.6 + 0.05 * en_hits.min(6) as f32).min(0.95));
+            reliable = true;
+        }
+    }
+
     // Short Cyrillic chat lines ("Тележку", "синие", "я украинец") make whatlang guess between
     // Russian, Ukrainian and Bulgarian with low confidence. Refine with distinctive letters,
     // common words, and the base rate that most Cyrillic TF2 chat is Russian.
@@ -279,8 +293,39 @@ fn words_of(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Common English words + TF2 chat slang. Also used to override weak non-English guesses:
+/// short English chat ("so tuff", "bc when u get a kill u hear a bell sound") gets misread as
+/// Italian/Portuguese/etc. by whatlang and by single-word stopword collisions (Italian "so").
+const EN_WORDS: &[&str] = &[
+    "the", "and", "you", "what", "how", "why", "where", "when", "this", "that", "with", "have",
+    "are", "hello", "thanks", "thank", "please", "pls", "plz", "want", "your", "from", "they",
+    "will", "would", "could", "should", "about", "gonna", "wanna", "gotta", "anyone", "someone",
+    "there", "here", "so", "is", "was", "were", "to", "of", "in", "it", "its", "it's", "on", "off",
+    "at", "be", "or", "an", "as", "by", "my", "me", "we", "he", "she", "him", "her", "us", "them",
+    "his", "not", "no", "yes", "do", "does", "did", "dont", "don't", "didnt", "didn't", "cant",
+    "can't", "wont", "won't", "just", "like", "get", "got", "go", "going", "know", "think", "good",
+    "bad", "nice", "thx", "ty", "hi", "hey", "sup", "bro", "bruh", "dude", "man", "guys", "lol",
+    "lmao", "rofl", "idk", "idc", "ngl", "tbh", "fr", "rn", "bc", "cuz", "coz", "cause", "u", "ur",
+    "youre", "you're", "im", "i'm", "ive", "i've", "thats", "that's", "whats", "what's", "hows",
+    "how's", "tuff", "tough", "dip", "killa", "killer", "kill", "kills", "killed", "game", "play",
+    "playing", "pub", "match", "team", "enemy", "heavy", "medic", "scout", "demo", "sniper", "spy",
+    "pyro", "soldier", "engineer", "sentry", "crit", "lag", "ping", "afk", "gg", "wp", "ez", "noob",
+    "bot", "hack", "hacker", "cheat", "report", "kick", "vote", "ok", "okay", "sure", "fine", "wow",
+    "oh", "haha", "hear", "bell", "sound", "because", "yea", "yeah", "yep", "yup", "nah", "yo",
+    "sus", "cap", "bet", "mid", "cringe", "clutch", "spawn", "respawn", "push", "hold", "flag",
+    "intel", "point", "teleporter", "feed", "feeding", "whiff", "omg", "wtf", "damn", "sorry", "np",
+    "gl", "hf", "gz", "gj", "pog", "goated", "rizz", "bop", "fam", "aye", "brb", "omw", "cya",
+    "bye", "later", "morning", "night", "today", "tomorrow", "soon", "now", "again", "still",
+    "already", "only", "also", "even", "back", "one", "two", "three", "all", "some", "any", "more",
+    "most", "much", "many", "very", "really", "hes", "she's", "shes", "lets", "let's", "wait",
+    "look", "see", "say", "said", "tell", "talk", "talking", "help", "lmk", "hmu", "call", "use",
+    "using", "used", "need", "needs", "kinda", "sorta", "yall", "which", "who", "whose", "though",
+    "tho", "while", "before", "after", "until", "since", "without", "between", "took", "take",
+    "come", "came", "make", "made", "made", "went", "saw", "boy", "girl", "kids", "kid",
+];
+
 const HINTS: &[(&str, &[&str])] = &[
-    ("en", &["the", "and", "you", "what", "how", "why", "where", "when", "this", "that", "with", "have", "are", "hello", "thanks", "please", "want", "your", "from", "they", "will", "would", "could", "should", "about", "gonna", "wanna", "anyone", "someone", "there", "here"]),
+    ("en", EN_WORDS),
     ("es", &["hola", "como", "cómo", "gracias", "buenos", "buenas", "quiero", "jugar", "está", "estoy", "pero", "también", "tambien", "dónde", "donde", "cuándo", "cuando", "porque", "muy", "bien", "porfa", "amigo", "amigos", "ustedes", "tenemos", "vamos", "contigo", "juegas", "alguien", "eres", "tiene", "tengo", "hacer", "hace", "mucho", "poco", "nada", "todo", "todos", "aquí", "aqui", "alli", "allí", "ahí", "ahi", "soy", "es", "son", "están", "estan", "vaya", "siempre", "nunca", "vale", "guay", "jugando", "partida", "equipo", "hablo", "habla", "hablan", "hablas", "inglés", "ingles", "español", "espanol", "puedo", "puedes", "sabes", "sabe"]),
     ("fr", &["bonjour", "salut", "merci", "comment", "ça", "va", "bien", "quoi", "avec", "pour", "mais", "oui", "suis", "êtes", "etes", "voulez", "jouer", "nous", "vous", "aussi", "pourquoi", "très", "tres", "ami", "amis", "quelqu", "joues", "est", "une", "les", "pas", "non", "moi", "toi", "lui", "elle", "ils", "elles", "fait", "fais", "peux", "veux", "sais", "ici", "tout", "rien", "trop", "jamais", "toujours", "encore", "alors", "donc", "dans", "sur", "sous", "chez", "sans", "je", "tu", "il", "ne", "ce", "cette", "vais", "vas", "allez", "viens", "venir", "parle", "parler", "parles", "français", "francais", "anglais", "personne", "déjà", "deja"]),
     ("de", &["hallo", "danke", "wie", "geht", "hast", "haben", "nicht", "eine", "einen", "mit", "und", "ist", "sind", "ich", "wir", "ihr", "warum", "bitte", "spieler", "spielen", "kommen", "kommst", "auch", "aber", "oder", "guten", "morgen", "tschüss", "tschuss", "sehr", "gut", "jemand", "der", "die", "das", "den", "dem", "noch", "schon", "mehr", "kann", "kannst", "will", "musst", "muss", "bist", "bin", "war", "wird", "werden", "hat", "habe", "mal", "doch", "nein", "hier", "dort", "was", "wer", "wo", "wann", "alle", "alles", "nichts", "leute", "spielt", "jetzt", "gleich", "gerade", "heute"]),
@@ -399,6 +444,27 @@ mod tests {
     }
 
     #[test]
+    fn obvious_english_slang_is_not_foreign() {
+        for s in [
+            "so tuff",
+            "was that tuff to say ?",
+            "bc when u get a kill u hear a bell sound",
+            "ngl that was tuff",
+            "u got a kill lol",
+            "gg wp",
+            "tuff",
+        ] {
+            let d = detect(s).expect("should detect");
+            assert_eq!(d.code, "en", "{s:?} -> {d:?}");
+        }
+        // genuine short foreign lines still win
+        assert_eq!(detect("hola amigo").unwrap().code, "es");
+        assert_eq!(detect("danke schön").unwrap().code, "de");
+        assert_eq!(detect("ciao come stai").unwrap().code, "it");
+        assert_eq!(detect("bonjour à tous").unwrap().code, "fr");
+    }
+
+    #[test]
     fn detects_short_arabic_chat_lines() {
         for s in ["مرحبا", "كيف حالك؟", "سلام", "السلام عليكم", "يا شباب"] {
             let d = detect(s).unwrap();
@@ -419,10 +485,11 @@ mod tests {
         assert_eq!(d.code, "en", "{d:?}");
         let d = detect("are you coming to the next round with us");
         assert!(d.is_none() || d.unwrap().code == "en", "short English may be undetermined");
-        // Chat slang has no language signal: it must stay undetermined, never be "translated".
-        assert!(detect("gg").is_none());
-        assert!(detect("ok").is_none());
-        assert!(detect("lol").is_none());
+        // Chat slang is English: detected as "en" so it is never translated (undetermined
+        // would also skip, but "en" is the accurate label and takes the already-English path).
+        assert_eq!(detect("gg").unwrap().code, "en");
+        assert_eq!(detect("ok").unwrap().code, "en");
+        assert_eq!(detect("lol").unwrap().code, "en");
     }
 
     #[test]
@@ -454,8 +521,9 @@ mod tests {
         assert_eq!(detect("phlog est un sale idiot").map(|d| d.code), Some("fr".to_string()));
         assert_eq!(detect("non*").map(|d| d.code), Some("fr".to_string()));
         assert_eq!(detect("no hablo ingles").map(|d| d.code), Some("es".to_string()));
-        // short English that whatlang mis-guesses (Romanian 0.32) must stay undetermined
-        assert!(detect("nice cliff").is_none());
+        // short English that whatlang mis-guesses (Romanian 0.32) resolves to English
+        assert_eq!(detect("nice cliff").unwrap().code, "en");
+        // no English signal at all and whatlang is unsure -> undetermined
         assert!(detect("kumo des ga nani ka?").is_none());
     }
 }

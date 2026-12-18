@@ -294,6 +294,24 @@ pub fn run() -> i32 {
         format!("skipped {} -> {}", skipped_before, skipped_after),
     );
 
+    // English slang that whatlang mislabels as Italian/Portuguese must still count as English.
+    let say_before = mock.say_commands().len();
+    let skipped_before = snapshot(&handle).counters.english_skipped;
+    append_lines(
+        &log_path,
+        &[
+            "SlangGuy :  so tuff",
+            "SlangGuy :  bc when u get a kill u hear a bell sound",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(1800));
+    let skipped_after = snapshot(&handle).counters.english_skipped;
+    c.check(
+        "English slang ('so tuff', 'bc when u get a kill...') is skipped, not translated",
+        mock.say_commands().len() == say_before && skipped_after >= skipped_before + 2,
+        format!("skipped {} -> {}", skipped_before, skipped_after),
+    );
+
     // ---- 4. duplicate lines are collapsed --------------------------------------------
     let say_before = mock.say_commands().len();
     append_lines(&log_path, &["DupGuy :  Привет, как дела?", "DupGuy :  Привет, как дела?"]);
