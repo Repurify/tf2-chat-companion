@@ -717,6 +717,12 @@ impl Engine {
                 if st.offset != self.monitor_status.offset || st.file_size != self.monitor_status.file_size {
                     self.last_log_activity = Instant::now();
                 }
+                if st.rewinds != self.monitor_status.rewinds {
+                    self.dbg(&format!(
+                        "console log watcher: log file went missing/reappeared (rewinds {}) - continuing from offset {} (size {})",
+                        st.rewinds, st.offset, st.file_size
+                    ));
+                }
                 self.monitor_status = st;
             }
             EngineMsg::Translated { id, result } => self.on_translated(id, result),

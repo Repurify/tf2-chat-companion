@@ -23,6 +23,9 @@ pub struct MonitorStatus {
     pub lines_read: u64,
     pub last_line_at: Option<String>,
     pub last_error: Option<String>,
+    /// How many times the log file went missing/unreadable and reappeared. The watcher never
+    /// drops the read position on these, so no chat lines are skipped.
+    pub rewinds: u64,
 }
 
 impl Default for MonitorStatus {
@@ -36,6 +39,7 @@ impl Default for MonitorStatus {
             lines_read: 0,
             last_line_at: None,
             last_error: None,
+            rewinds: 0,
         }
     }
 }
@@ -65,7 +69,6 @@ pub fn spawn(path: PathBuf, start_at_end: bool, tx: Sender<MonitorEvent>) -> Arc
             let mut offset: u64 = 0;
             let mut carry: Vec<u8> = Vec::new();
             let mut was_missing = false;
-            let mut first = true;
             let mut last_status = Instant::now() - Duration::from_secs(10);
 
             if start_at_end {
@@ -80,13 +83,13 @@ pub fn spawn(path: PathBuf, start_at_end: bool, tx: Sender<MonitorEvent>) -> Arc
                         status.exists = true;
                         status.file_size = meta.len();
                         if was_missing {
-                            // The file reappeared (TF2 restarted or logging re-enabled):
-                            // skip whatever is already there unless it is new since we looked.
-                            if start_at_end && !first {
-                                offset = meta.len();
-                                carry.clear();
-                            }
+                            // The file came back after being temporarily unreadable (TF2 had
+                            // the log open, AV scanner, ...). Keep the offset: everything
+                            // written meanwhile is read next, nothing is skipped. If the file
+                            // came back *shorter* it was recreated - the truncation branch
+                            // below restarts from the top.
                             was_missing = false;
+                            status.rewinds += 1;
                         }
                         if meta.len() < offset {
                             // Truncated (TF2 recreated console.log): start from the top.
@@ -104,17 +107,18 @@ pub fn spawn(path: PathBuf, start_at_end: bool, tx: Sender<MonitorEvent>) -> Arc
                             }
                         }
                     }
-                    Err(_) => {
-                        status.exists = false;
-                        if !was_missing {
+                    Err(e) => {
+                        let not_found = e.kind() == std::io::ErrorKind::NotFound;
+                        status.exists = !not_found;
+                        status.last_error = Some(format!("metadata failed: {e}"));
+                        if not_found && !was_missing {
                             was_missing = true;
-                            offset = 0;
-                            carry.clear();
                         }
+                        // Never reset the offset here: dropping an unread position on a
+                        // transient metadata/open failure silently skipped live chat lines.
                     }
                 }
                 status.offset = offset;
-                first = false;
                 if last_status.elapsed() >= Duration::from_millis(500) {
                     let _ = tx.send(MonitorEvent::Status(status.clone()));
                     last_status = Instant::now();
@@ -298,6 +302,54 @@ mod tests {
         }
         stop.store(true, Ordering::Relaxed);
         assert!(lines.iter().any(|l| l == "new :  after truncation"), "{lines:?}");
+    }
+
+    #[test]
+    fn transient_missing_resumes_without_skipping() {
+        let dir = std::env::temp_dir().join("tf2ct-monitor-gap-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("console.log");
+        std::fs::write(&path, "seed :  old\r\n").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let stop = spawn(path.clone(), true, tx);
+        std::thread::sleep(Duration::from_millis(300));
+
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(f, "A :  first new line").unwrap();
+        f.flush().unwrap();
+        let mut got: Vec<String> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && !got.iter().any(|l| l.contains("first new line")) {
+            if let Ok(MonitorEvent::Line(l)) = rx.recv_timeout(Duration::from_millis(100)) {
+                got.push(l);
+            }
+        }
+        assert!(got.iter().any(|l| l.contains("first new line")), "{got:?}");
+
+        // Simulate a transient metadata/open failure: the file is briefly unavailable while
+        // more lines are written, then reappears with all of them.
+        let parked = dir.join("console.log.parked");
+        std::fs::rename(&path, &parked).unwrap();
+        {
+            let mut pf = std::fs::OpenOptions::new().append(true).open(&parked).unwrap();
+            writeln!(pf, "B :  during the gap").unwrap();
+            writeln!(pf, "C :  during the gap").unwrap();
+            pf.flush().unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        std::fs::rename(&parked, &path).unwrap();
+
+        let mut lines: Vec<String> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline && lines.len() < 2 {
+            if let Ok(MonitorEvent::Line(l)) = rx.recv_timeout(Duration::from_millis(100)) {
+                lines.push(l);
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert!(lines.iter().any(|l| l.contains("B :  during the gap")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("C :  during the gap")), "{lines:?}");
     }
 
     #[test]
