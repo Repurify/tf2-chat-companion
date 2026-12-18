@@ -452,6 +452,26 @@ pub fn run() -> i32 {
         format!("{chat_enc_cmd:?}"),
     );
 
+    // Another player sending the exact same token right after us is NOT an own echo: it must
+    // still be decrypted and relayed to party chat.
+    let say_before = mock.say_commands().len();
+    let repeat_line = format!("OtherPal :  {chat_token}");
+    append_lines(&log_path, &[repeat_line.as_str()]);
+    let other_relay = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c.starts_with("say_party \"[ENC] OtherPal: typed in chat"))
+        },
+        8000,
+    );
+    c.check(
+        "same ENC1 token from another player is not suppressed as own echo (decrypted + relayed)",
+        other_relay,
+        format!("relayed={other_relay}"),
+    );
+
     // /decrypt <token> from the feed: decrypts and posts "[DEC] <text>" to party chat + feed entry.
     let say_before = mock.say_commands().len();
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput(format!("/decrypt {chat_token}"))));

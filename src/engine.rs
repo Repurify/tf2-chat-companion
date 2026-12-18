@@ -1526,7 +1526,13 @@ impl Engine {
                 break;
             }
         }
-        if self.recent_out.iter().any(|(f, _)| *f == fp) {
+        let is_own = (!self.own_name.is_empty() && m.player.eq_ignore_ascii_case(&self.own_name))
+            || (m.steam_id.is_some() && m.steam_id == self.own_steam_id);
+        // An echo is OUR OWN text coming back from TF2: same fingerprint AND the local player
+        // (or our own SteamID) as the sender. Identical text from somebody else is a real
+        // message and must be processed normally - e.g. a teammate posting the same ENC1 token
+        // we just sent has to be decrypted and relayed, not swallowed by the fingerprint check.
+        if is_own && self.recent_out.iter().any(|(f, _)| *f == fp) {
             if let Some(sid) = &m.steam_id {
                 if self.own_steam_id.is_none() {
                     self.own_steam_id = Some(sid.clone());
@@ -1540,8 +1546,6 @@ impl Engine {
         // TF2 echoes own chat lines into console.log; a recognised command is executed and its
         // result goes to the configured outgoing channel. The literal "/cmd" text itself has
         // already been delivered by TF2 - it cannot be intercepted before sending.
-        let is_own = (!self.own_name.is_empty() && m.player.eq_ignore_ascii_case(&self.own_name))
-            || (m.steam_id.is_some() && m.steam_id == self.own_steam_id);
         if is_own {
             if let Some(sid) = &m.steam_id {
                 if self.own_steam_id.is_none() {
