@@ -1043,8 +1043,12 @@ fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[(&str, &str
 fn status_dot(ui: &mut egui::Ui, ok: bool, name: &str, status: &str) {
     let col = if ok { OK } else if status == "connecting" { WARN } else { ERR };
     ui.horizontal(|ui| {
-        theme::dot(ui, col, 3.5);
+        // The top bar is laid out right-to-left and egui's `horizontal` inherits that
+        // direction: the first element lands on the right. Label first, dot second, so the
+        // dot sits on the LEFT of its label like a normal status indicator.
         ui.label(RichText::new(format!("{name} {status}")).size(12.0).color(TEXT_DIM));
+        ui.add_space(4.0);
+        theme::dot(ui, col, 3.5);
     });
 }
 

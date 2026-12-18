@@ -1,6 +1,6 @@
 [package]
 name = "tf2-chat-translator"
-version = "1.8.2"
+version = "1.8.3"
 edition = "2021"
 description = "TF2 Universal Chat Translator - real-time chat translation, relay, Morse and long-message handling for a running Team Fortress 2 client"
 
