@@ -377,6 +377,37 @@ pub fn run() -> i32 {
         format!("{own_cmds:?}"),
     );
 
+    // ---- 8b2. own identity from console `status` lines (RCON status reply can be empty) ----
+    // A status player list printed to console.log must link our name to our SteamID, and a
+    // party-chat command coming in with that SteamID must then run as an own-chat command.
+    append_lines(
+        &log_path,
+        &[
+            "# userid name                uniqueid            connected ping loss state",
+            "#     2 \"TestPlayer\"        [U:1:70000000001]    10:00       50    0 active",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let say_before = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &["[PartyClientDbg] [Chat] [U:1:70000000001] [k_eTFPartyChatType_MemberChat (1)]: /morse SOS"],
+    );
+    let own_party_cmd = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c.contains("\"... --- ...\""))
+        },
+        6000,
+    );
+    c.check(
+        "own identity is learned from console status lines; party-chat command then runs",
+        own_party_cmd,
+        format!("say_party morse SOS: {own_party_cmd}"),
+    );
+
     // ---- 8c. channel-suffixed commands (/morse-team, /morse-party) --------------------
     let say_before = mock.say_commands().len();
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/morse-team SOS".into())));

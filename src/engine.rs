@@ -305,6 +305,7 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         status_query_at: Instant::now(),
         status_buf: String::new(),
         last_status_query: Instant::now() - Duration::from_secs(60),
+        last_name_query: Instant::now() - Duration::from_secs(60),
         self_tx: engine_tx.clone(),
         tf2_running: false,
         last_tf2_check: Instant::now() - Duration::from_secs(10),
@@ -581,6 +582,7 @@ struct Engine {
     status_query_at: Instant,
     status_buf: String,
     last_status_query: Instant,
+    last_name_query: Instant,
     self_tx: Sender<EngineMsg>,
     tf2_running: bool,
     last_tf2_check: Instant,
@@ -937,7 +939,10 @@ impl Engine {
         if Some(id) == self.name_query_id {
             self.name_query_id = None;
             if let Some(name) = parse_name_reply(body) {
-                if self.cfg.own_name.trim().is_empty() {
+                // Auto-detect the local player's name from TF2's own `name` cvar reply whenever
+                // the config doesn't pin one, and follow in-game renames.
+                if self.cfg.own_name.trim().is_empty() && self.own_name != name {
+                    self.dbg(&format!("own name detected from TF2: {name}"));
                     self.own_name = name;
                 }
             }
@@ -1306,6 +1311,18 @@ impl Engine {
         if self.rcon_state == RconState::Connected && now.duration_since(self.last_status_query) > Duration::from_secs(25) {
             self.request_status(1000);
         }
+        // Refresh our own name regularly so in-game renames are picked up without a restart.
+        if self.rcon_state == RconState::Connected
+            && self.name_query_id.is_none()
+            && now.duration_since(self.last_name_query) > Duration::from_secs(20)
+        {
+            self.last_name_query = now;
+            if let Ok(mut c) = self.rcon.lock() {
+                if let Ok(id) = c.send("name") {
+                    self.name_query_id = Some(id);
+                }
+            }
+        }
         // If the log target died (map load, con_logfile reset) re-apply it. The on_line map
         // hooks catch map loads quickly; this idle check is the safety net.
         if self.rcon_state == RconState::Connected
@@ -1371,6 +1388,13 @@ impl Engine {
         {
             self.apply_console_logging("map load");
         }
+        // TF2's client `status` player list is printed to console.log; the RCON reply body for
+        // `status` is empty on current builds. Learn player names / our own SteamID from these
+        // lines as they stream past (status is requested every ~25 s).
+        let trimmed_line = line.trim_start();
+        if trimmed_line.starts_with('#') && trimmed_line.contains("[U:1:") {
+            self.apply_status(trimmed_line);
+        }
         if let Some(m) = chat::parse_chat_line(line) {
             self.on_chat(m);
         }
@@ -1380,10 +1404,12 @@ impl Engine {
     /// a persona name (cached, fetched in the background) before processing the message.
     fn on_chat(&mut self, mut m: chat::ChatMessage) {
         if let Some(sid) = m.steam_id.clone() {
-            if let Some(name) = self.names.get(&sid).cloned() {
-                m.player = name;
-            } else if self.own_steam_id.as_deref() == Some(sid.as_str()) && !self.own_name.is_empty() {
+            // Our own SteamID wins over the cached name map: after an in-game rename the cache
+            // can still hold the old name, which would stop own-chat commands from matching.
+            if self.own_steam_id.as_deref() == Some(sid.as_str()) && !self.own_name.is_empty() {
                 m.player = self.own_name.clone();
+            } else if let Some(name) = self.names.get(&sid).cloned() {
+                m.player = name;
             } else if self.name_failed.contains(&sid) {
                 // keep the [U:1:...] placeholder
             } else {
@@ -1421,18 +1447,35 @@ impl Engine {
     }
 
     fn apply_status(&mut self, buf: &str) {
+        let players = parse_status_players(buf);
+        if players.is_empty() {
+            return;
+        }
         let mut changed = false;
-        for (sid, name) in parse_status_players(buf) {
-            if self.names.get(&sid).map(|n| n != &name).unwrap_or(true) {
-                self.names.insert(sid, name);
+        for (sid, name) in &players {
+            if self.names.get(sid).map(|n| n != name).unwrap_or(true) {
+                self.names.insert(sid.clone(), name.clone());
                 changed = true;
             }
         }
         if changed {
             save_names(&self.names);
         }
-        if self.own_steam_id.is_none() && !self.own_name.is_empty() {
-            if let Some((sid, _)) = self.names.iter().find(|(_, n)| n.eq_ignore_ascii_case(&self.own_name)) {
+        // Own identity: the RCON `name` reply gives our current name; the status player list
+        // (RCON reply body or the console.log lines it prints) ties that name to our SteamID and
+        // afterwards follows renames of the same SteamID.
+        if let Some(own_sid) = self.own_steam_id.clone() {
+            if let Some((_, name)) = players.iter().find(|(sid, _)| *sid == own_sid) {
+                if !name.eq(&self.own_name) && self.cfg.own_name.trim().is_empty() {
+                    self.dbg(&format!("own name updated from status: {name}"));
+                    self.own_name = name.clone();
+                }
+            }
+        } else if !self.own_name.is_empty() {
+            if let Some((sid, _)) = players
+                .iter()
+                .find(|(_, name)| name.eq_ignore_ascii_case(&self.own_name))
+            {
                 self.own_steam_id = Some(sid.clone());
                 self.dbg(&format!("learned own SteamID from status: {sid}"));
             }
