@@ -50,6 +50,45 @@ pub fn encrypt(shared_key: &str, plaintext: &str) -> Result<String, String> {
     Ok(format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(buf)))
 }
 
+/// Exact character length of the token `encrypt` produces for a plaintext of `plain_len`
+/// bytes: `ENC1.` + unpadded base64url(nonce 12 || ciphertext || tag 16).
+pub fn token_len_for(plain_len: usize) -> usize {
+    let raw = NONCE_LEN + plain_len + TAG_LEN;
+    let groups = raw.div_ceil(3);
+    let pad = (3 - raw % 3) % 3;
+    PREFIX.len() + groups * 4 - pad
+}
+
+/// Splits `plaintext` into the fewest UTF-8-safe chunks whose ENC1 tokens each fit within
+/// `budget` characters. More than one chunk means the message is sent as several separate
+/// ENC1 token chat messages (each independently decryptable).
+pub fn split_for_tokens(plaintext: &str, budget: usize) -> Vec<&str> {
+    // Largest plaintext byte count whose token still fits the budget.
+    let max_plain = (0..=plaintext.len())
+        .take_while(|n| token_len_for(*n) <= budget)
+        .last()
+        .unwrap_or(0);
+    let mut out = Vec::new();
+    let mut rest = plaintext;
+    while !rest.is_empty() {
+        let mut end = 0usize;
+        for (idx, ch) in rest.char_indices() {
+            let next = idx + ch.len_utf8();
+            if next > max_plain {
+                break;
+            }
+            end = next;
+        }
+        if end == 0 {
+            // One character is bigger than the budget allows: make progress anyway.
+            end = rest.chars().next().map(|c| c.len_utf8()).unwrap_or(rest.len());
+        }
+        out.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
 /// Decrypts an `ENC1.<base64url>` token (or a chat line containing one).
 pub fn decrypt(shared_key: &str, payload: &str) -> Result<String, String> {
     if shared_key.trim().is_empty() {
@@ -167,5 +206,42 @@ mod tests {
         assert_eq!(k.len(), 29); // 24 symbols + 5 dashes
         assert_eq!(k.split('-').count(), 6);
         assert_ne!(k, generate_key());
+    }
+
+    #[test]
+    fn token_len_matches_encrypt() {
+        for n in 1..=80usize {
+            let s = "a".repeat(n);
+            let t = encrypt("k", &s).unwrap();
+            assert_eq!(t.chars().count(), token_len_for(n), "n={n}");
+        }
+        let emoji = "😀😀😀😀😀"; // 20 UTF-8 bytes
+        let t = encrypt("k", emoji).unwrap();
+        assert_eq!(t.chars().count(), token_len_for(emoji.len()));
+    }
+
+    #[test]
+    fn split_for_tokens_makes_fitting_chunks() {
+        let budget = 120;
+        let long: String = (0..15).map(|i| format!("word{i:02} ")).collect();
+        let chunks = split_for_tokens(&long, budget);
+        assert!(chunks.len() > 1, "{chunks:?}");
+        assert_eq!(chunks.concat(), long);
+        for c in &chunks {
+            assert!(token_len_for(c.len()) <= budget, "chunk too big: {c:?}");
+            let t = encrypt("k", c).unwrap();
+            assert!(t.chars().count() <= budget);
+        }
+        assert_eq!(split_for_tokens("meet at spawn", budget), vec!["meet at spawn"]);
+        // unicode: char boundaries respected, chunks decrypt back to the original
+        let uni = "Привет мир! ".repeat(12);
+        let chunks = split_for_tokens(&uni, budget);
+        assert!(chunks.len() > 1);
+        assert_eq!(chunks.concat(), uni);
+        let joined: String = chunks
+            .iter()
+            .map(|c| decrypt("k", &encrypt("k", c).unwrap()).unwrap())
+            .collect();
+        assert_eq!(joined, uni);
     }
 }

@@ -34,7 +34,7 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
    | `/detect <text>` | show the detected language (nothing is sent) |
    | `/morse <text>` | encode to International Morse and send to public chat (`/morse-team`, `/morse-party` too) |
    | `/decode <morse>` | decode Morse (nothing is sent) |
-   | `/encrypt <text>` | encrypt with the shared key and send the `ENC1.` token (`/encrypt-team`, `/encrypt-party` too) |
+   | `/encrypt <text>` | encrypt with the shared key and send the `ENC1.` token (`/encrypt-team`, `/encrypt-party` too); a message too long for one TF2 chat line is split into several `ENC1.` messages, each decryptable on its own |
    | `/decrypt <ENC1…>` | decrypt a token and post the text to party chat as `[DEC] …` (`-team` / `-public` override) |
    | `/languages` / `/help` | reference in-app (nothing is sent) |
 
@@ -47,7 +47,7 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 
 4. **Morse system** — full International Morse encoder/decoder (A–Z, 0–9, standard punctuation, `/` word separator, case-insensitive). Incoming Morse in chat (`.... . .-.. .-.. ---`) is detected with structural confidence checks, decoded and relayed as `[MORSE DECODED] Player123: HELLO` (can be disabled).
 
-5. **Shared-key encryption** — set the same secret key on two installs (Encryption page: type one, or *Generate key*, compare the key fingerprint). `/encrypt <message>` posts `ENC1.<base64url>` (ChaCha20-Poly1305, key = SHA-256 of the shared key) to chat; the other app decrypts it, shows the text and relays it to party chat as `[ENC] Name: text`. `/decrypt <ENC1…>` decodes a token and posts it to party chat as `[DEC] …` (`-team` / `-public` override). Tokens are never translated or Morse-processed, and messages with a wrong key are ignored. One token fits one TF2 chat message (~60 chars of plaintext).
+5. **Shared-key encryption** — set the same secret key on two installs (Encryption page: type one, or *Generate key*, compare the key fingerprint). `/encrypt <message>` posts `ENC1.<base64url>` (ChaCha20-Poly1305, key = SHA-256 of the shared key) to chat; the other app decrypts it, shows the text and relays it to party chat as `[ENC] Name: text`. `/decrypt <ENC1…>` decodes a token and posts it to party chat as `[DEC] …` (`-team` / `-public` override). Tokens are never translated or Morse-processed, and messages with a wrong key are ignored. One token fits one TF2 chat message (~56 bytes of plaintext); longer messages are split and sent as several `ENC1.` tokens (one per chat line), each decryptable on its own.
 
 
 6. **Auto-update** — on startup the app asks the GitHub releases API for the latest release; when a newer tag exists an **Update & restart** button appears (sidebar + General Settings → Updates). It downloads the release `.exe`, swaps the running executable in place (`*.exe.old`) and restarts. *Check for updates* is in General Settings.
@@ -126,5 +126,5 @@ docs/
 - The default translation provider is Google's free web endpoint (no key, unofficial). For guaranteed availability configure DeepL or a self-hosted LibreTranslate (which is also the offline/Argos route). DeepL and LibreTranslate code paths are implemented but were not exercised against live keys in the test environment.
 - Argos Translate is not bundled as a Python dependency; offline translation is supported through `libretranslate` pointed at a local instance (which can use Argos models).
 - The Steam Community profile XML fallback for SteamID→name can be rate-limited (HTTP 429); the RCON `status` list is the primary source.
-- Encrypted `/encrypt` messages are one TF2 chat message each (~60 characters of plaintext per token); longer messages are refused before anything is sent.
+- An `/encrypt` token fits one TF2 chat message (~56 bytes of plaintext); longer messages are split into several `ENC1.` tokens (one chat message each), each decryptable on its own.
 - Update checks call the GitHub releases API anonymously: they only find releases once the repository or its releases are public.

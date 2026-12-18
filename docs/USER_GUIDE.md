@@ -142,6 +142,11 @@ panel in the app:
 
 ## 7. Encryption (shared key)
 
+**Long messages:** if the `ENC1.…` token would not fit in one TF2 chat message (127 chars),
+the text is split and sent as several `ENC1.…` tokens, one per chat line. Each token
+decrypts on its own and the other app relays each decrypted chunk, so the full message
+still arrives.
+
 Sidebar → **Encryption**. Two people set the **same shared key** in their apps — type one or
 press **Generate** (24 characters in 6 groups, e.g. `K7QM-3XPD-…`), then press **Apply**.
 The page shows a **fingerprint** (`AB12-CD34`): if it matches on both sides you typed the

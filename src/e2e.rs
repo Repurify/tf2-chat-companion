@@ -482,6 +482,29 @@ pub fn run() -> i32 {
         format!("{enc_cmd:?}"),
     );
 
+    // Long /encrypt message: split into several ENC1 token messages, each decryptable.
+    let say_before = mock.say_commands().len();
+    let long_plain = "this is a fairly long secret message that will not fit into one tf2 chat line okay";
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput(format!("/encrypt {long_plain}"))));
+    let long_sent = wait_until(|| mock.say_commands().len() >= say_before + 2, 8000);
+    std::thread::sleep(Duration::from_millis(200));
+    let long_cmds: Vec<String> = mock.say_commands().into_iter().skip(say_before).collect();
+    let long_tokens: Vec<String> = long_cmds
+        .iter()
+        .filter_map(|c| c.strip_prefix("say \"").map(|x| x.trim_end_matches('"').to_string()))
+        .filter(|t| t.starts_with("ENC1."))
+        .collect();
+    let decrypted: String = long_tokens
+        .iter()
+        .filter_map(|t| crate::crypto::decrypt("e2e-shared-key", t).ok())
+        .collect();
+    let each_fits = long_tokens.iter().all(|t| t.chars().count() <= 127);
+    c.check(
+        "long /encrypt message is split into several ENC1 tokens that decrypt back",
+        long_sent && long_tokens.len() >= 2 && decrypted == long_plain && each_fits,
+        format!("tokens={} fits={each_fits} decrypted={decrypted:?}", long_tokens.len()),
+    );
+
     // Same command typed in TF2 chat itself (own-player line in console.log).
     let say_before = mock.say_commands().len();
     append_lines(&log_path, &["TestPlayer :  /encrypt typed in chat"]);

@@ -2082,21 +2082,23 @@ impl Engine {
                             .min(self.cfg.max_bytes)
                             .saturating_sub(self.cfg.safety_margin)
                             .max(32);
-                        if token.chars().count() > budget || token.len() > budget {
-                            let max_plain = budget
-                                .saturating_sub(crypto::TOKEN_OVERHEAD_CHARS)
-                                .saturating_mul(3)
-                                / 4;
-                            self.set_notice(
-                                format!(
-                                    "Message too long to encrypt in one TF2 chat message (about {max_plain} characters of text maximum). Shorten it."
-                                ),
-                                true,
-                            );
-                            return;
+                        // A message whose token wouldn't fit one TF2 chat line is split into
+                        // several ENC1 token messages: every token fits and decrypts on its own,
+                        // and the other app relays each decrypted chunk to party chat.
+                        let chunks = crypto::split_for_tokens(msg, budget);
+                        let mut tokens: Vec<String> = Vec::with_capacity(chunks.len());
+                        for chunk in &chunks {
+                            match crypto::encrypt(&key, chunk) {
+                                Ok(t) => tokens.push(t),
+                                Err(e) => {
+                                    self.set_notice(format!("Encryption failed: {e}"), true);
+                                    return;
+                                }
+                            }
                         }
+                        let multi = tokens.len() > 1;
+                        let first = tokens.first().cloned().unwrap_or(token);
                         let id = self.alloc_id();
-                        let plan = segment::plan("", &token, &self.outgoing_segments());
                         let entry = HistoryEntry {
                             id,
                             ts: history::now_ts(),
@@ -2104,20 +2106,35 @@ impl Engine {
                             player: "You".into(),
                             channel: ch.as_str().into(),
                             original: msg.to_string(),
-                            translated: Some(token.clone()),
+                            translated: Some(tokens.join(" ")),
                             src_lang: None,
                             tgt_lang: "enc".into(),
                             status: "queued".into(),
                             provider: Some("encrypted".into()),
-                            segments: plan.segments.clone(),
+                            segments: tokens.clone(),
                             relay_channel: Some(ch.as_str().into()),
-                            detail: None,
+                            detail: if multi {
+                                Some(format!("{} encrypted messages (long message split)", tokens.len()))
+                            } else {
+                                None
+                            },
                             confidence: None,
                         };
                         self.upsert(entry);
-                        self.enqueue_placeholder(id, ch, "You".into(), preview_of(&token, 60));
-                        self.attach_segments(id, ch, plan.segments, preview_of(&token, 60));
-                        self.set_notice(format!("Encrypted -> {}: {}", ch.label(), preview_of(&token, 76)), false);
+                        self.enqueue_placeholder(id, ch, "You".into(), preview_of(&first, 60));
+                        self.attach_segments(id, ch, tokens.clone(), preview_of(&first, 60));
+                        if multi {
+                            self.set_notice(
+                                format!(
+                                    "Encrypted -> {} as {} messages (too long for one TF2 chat line)",
+                                    ch.label(),
+                                    tokens.len()
+                                ),
+                                false,
+                            );
+                        } else {
+                            self.set_notice(format!("Encrypted -> {}: {}", ch.label(), preview_of(&first, 76)), false);
+                        }
                     }
                     Err(e) => self.set_notice(format!("Encryption failed: {e}"), true),
                 }
