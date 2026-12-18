@@ -94,6 +94,9 @@ pub enum Command {
     Decode { text: String },
     /// `/encrypt text` - encrypt with the shared key and send the ENC1 token to the channel.
     Encrypt { text: String, channel: Option<String> },
+    /// `/encrypt-ru text`, `/encrypt-fr-team text`, ... - translate into that language first,
+    /// then encrypt the translation and send the ENC1 token to the channel.
+    EncryptLang { code: String, text: String, channel: Option<String> },
     /// `/decrypt ENC1.…` - decrypt an ENC1 token and post `[DEC] <text>` to party chat
     /// (the `-team` / `-public` suffixes override the channel).
     Decrypt { text: String, channel: Option<String> },
@@ -141,6 +144,12 @@ pub fn parse(input: &str) -> Command {
         "languages" | "langs" if channel.is_none() => Command::Languages,
         "help" | "?" if channel.is_none() => Command::Help,
         other => {
+            // `/encrypt-ru`, `/encrypt-fr-team`, ...: translate to the language, then encrypt.
+            if let Some(code) = other.strip_prefix("encrypt-") {
+                if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()) && lang::lookup(code).is_some() {
+                    return Command::EncryptLang { code: code.to_string(), text, channel };
+                }
+            }
             if other.len() == 2 && other.chars().all(|c| c.is_ascii_alphabetic()) && lang::lookup(other).is_some() {
                 Command::Lang { code: other.to_string(), text, channel }
             } else {
@@ -174,6 +183,8 @@ pub fn help_text() -> String {
          /decode <morse>     Decode Morse code (nothing is sent)\n\
          /encrypt <msg>      Encrypt with your shared key and send the ENC1 token publicly\n\
          /encrypt-team <m>   Same, to team chat (/encrypt-party for party chat)\n\
+         /encrypt-<code> <m> Translate to that language first, then encrypt and send the token\n\
+                             (e.g. /encrypt-ru <msg>, /encrypt-fr-team <msg>)\n\
          /decrypt <ENC1...>  Decrypt an ENC1 token and post the text to party chat as [DEC] text\n\
          /languages          List available languages\n\
          /help               Show this reference\n\
@@ -224,6 +235,19 @@ mod tests {
             Command::Encrypt { text: "meet up".into(), channel: Some("party".into()) }
         );
         assert_eq!(parse("/decrypt ENC1.abcdef"), Command::Decrypt { text: "ENC1.abcdef".into(), channel: None });
+        assert_eq!(
+            parse("/encrypt-ru hello"),
+            Command::EncryptLang { code: "ru".into(), text: "hello".into(), channel: None }
+        );
+        assert_eq!(
+            parse("/encrypt-fr-team bonjour"),
+            Command::EncryptLang { code: "fr".into(), text: "bonjour".into(), channel: Some("team".into()) }
+        );
+        assert_eq!(
+            parse("/encrypt-ru-party slovo hello"),
+            Command::EncryptLang { code: "ru".into(), text: "slovo hello".into(), channel: Some("party".into()) }
+        );
+        assert!(matches!(parse("/encrypt-zz hi"), Command::Unknown { .. }));
         assert_eq!(parse("/decrypt-team ENC1.abcdef"), Command::Decrypt { text: "ENC1.abcdef".into(), channel: Some("team".into()) });
         assert!(matches!(parse("/encryption"), Command::Unknown { .. }));
     }

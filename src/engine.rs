@@ -134,6 +134,8 @@ struct TranslateJob {
 enum JobKind {
     Incoming { player: String, #[allow(dead_code)] channel: Channel, lang_code: String },
     Outgoing { lang: String },
+    /// `/encrypt-<lang> ...`: translate first, then encrypt the translation and send the token.
+    EncryptAfterTranslate { channel: Option<String> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1611,6 +1613,7 @@ impl Engine {
                     | Command::Morse { .. }
                     | Command::Decode { .. }
                     | Command::Encrypt { .. }
+                    | Command::EncryptLang { .. }
                     | Command::Decrypt { .. }
                     | Command::Languages
                     | Command::Help => {
@@ -1969,6 +1972,105 @@ impl Engine {
                 }
                 self.set_notice(format!("Translation failed: {err}"), true);
             }
+            (JobKind::EncryptAfterTranslate { channel }, Ok(res)) => {
+                let mut e = entry.clone();
+                e.translated = Some(res.text.clone());
+                e.provider = Some(res.provider.clone());
+                if let Some(det) = &res.detected_src {
+                    let d = lang::normalize_code(det);
+                    if !d.is_empty() && d != "auto" {
+                        e.src_lang = Some(d);
+                    }
+                }
+                self.counters.translated += 1;
+                self.set_provider_used(res.provider.clone());
+                let ch = channel
+                    .as_deref()
+                    .and_then(Channel::from_str)
+                    .unwrap_or_else(|| self.cfg.out_channel());
+                e.channel = ch.as_str().into();
+                e.status = "translated".into();
+                e.detail = Some(format!("translated -> {} - encrypted token sent separately", ch.label()));
+                self.upsert(e);
+                self.send_encrypted(&res.text, ch);
+            }
+            (JobKind::EncryptAfterTranslate { .. }, Err(err)) => {
+                let mut e = entry;
+                e.status = "failed".into();
+                e.detail = Some(err.clone());
+                self.counters.failed += 1;
+                self.upsert(e);
+                self.set_notice(format!("Translation failed: {err}"), true);
+            }
+        }
+    }
+
+    /// Encrypts `msg` with the shared key and queues the ENC1 token message(s) on `ch`.
+    /// A message whose token would not fit one TF2 chat line is split into several tokens.
+    fn send_encrypted(&mut self, msg: &str, ch: Channel) {
+        let key = self.cfg.encryption_key();
+        if key.is_empty() {
+            self.set_notice("No encryption key set - open the Encryption page and generate or enter one first", true);
+            return;
+        }
+        let budget = self
+            .cfg
+            .max_chars
+            .min(self.cfg.max_bytes)
+            .saturating_sub(self.cfg.safety_margin)
+            .max(32);
+        // A message whose token wouldn't fit one TF2 chat line is split into several ENC1 token
+        // messages: every token fits and decrypts on its own, and the other app relays each
+        // decrypted chunk to party chat.
+        let chunks = crypto::split_for_tokens(msg, budget);
+        let mut tokens: Vec<String> = Vec::with_capacity(chunks.len());
+        for chunk in &chunks {
+            match crypto::encrypt(&key, chunk) {
+                Ok(t) => tokens.push(t),
+                Err(e) => {
+                    self.set_notice(format!("Encryption failed: {e}"), true);
+                    return;
+                }
+            }
+        }
+        let multi = tokens.len() > 1;
+        let first = tokens.first().cloned().unwrap_or_default();
+        let id = self.alloc_id();
+        let entry = HistoryEntry {
+            id,
+            ts: history::now_ts(),
+            direction: "out".into(),
+            player: "You".into(),
+            channel: ch.as_str().into(),
+            original: msg.to_string(),
+            translated: Some(tokens.join(" ")),
+            src_lang: None,
+            tgt_lang: "enc".into(),
+            status: "queued".into(),
+            provider: Some("encrypted".into()),
+            segments: tokens.clone(),
+            relay_channel: Some(ch.as_str().into()),
+            detail: if multi {
+                Some(format!("{} encrypted messages (long message split)", tokens.len()))
+            } else {
+                None
+            },
+            confidence: None,
+        };
+        self.upsert(entry);
+        self.enqueue_placeholder(id, ch, "You".into(), preview_of(&first, 60));
+        self.attach_segments(id, ch, tokens.clone(), preview_of(&first, 60));
+        if multi {
+            self.set_notice(
+                format!(
+                    "Encrypted -> {} as {} messages (too long for one TF2 chat line)",
+                    ch.label(),
+                    tokens.len()
+                ),
+                false,
+            );
+        } else {
+            self.set_notice(format!("Encrypted -> {}: {}", ch.label(), preview_of(&first, 76)), false);
         }
     }
 
@@ -2065,79 +2167,44 @@ impl Engine {
                     self.set_notice("/encrypt needs a message, e.g. /encrypt meet at spawn", true);
                     return;
                 }
-                let key = self.cfg.encryption_key();
-                if key.is_empty() {
+                let ch = channel
+                    .as_deref()
+                    .and_then(Channel::from_str)
+                    .unwrap_or_else(|| self.cfg.out_channel());
+                self.send_encrypted(msg, ch);
+            }
+            Command::EncryptLang { code, text, channel } => {
+                let msg = text.trim();
+                if msg.is_empty() {
+                    self.set_notice(format!("/encrypt-{code} needs a message, e.g. /encrypt-{code} hello"), true);
+                    return;
+                }
+                if self.cfg.encryption_key().is_empty() {
                     self.set_notice("No encryption key set - open the Encryption page and generate or enter one first", true);
                     return;
                 }
-                match crypto::encrypt(&key, msg) {
-                    Ok(token) => {
-                        let ch = channel
-                            .as_deref()
-                            .and_then(Channel::from_str)
-                            .unwrap_or_else(|| self.cfg.out_channel());
-                        let budget = self
-                            .cfg
-                            .max_chars
-                            .min(self.cfg.max_bytes)
-                            .saturating_sub(self.cfg.safety_margin)
-                            .max(32);
-                        // A message whose token wouldn't fit one TF2 chat line is split into
-                        // several ENC1 token messages: every token fits and decrypts on its own,
-                        // and the other app relays each decrypted chunk to party chat.
-                        let chunks = crypto::split_for_tokens(msg, budget);
-                        let mut tokens: Vec<String> = Vec::with_capacity(chunks.len());
-                        for chunk in &chunks {
-                            match crypto::encrypt(&key, chunk) {
-                                Ok(t) => tokens.push(t),
-                                Err(e) => {
-                                    self.set_notice(format!("Encryption failed: {e}"), true);
-                                    return;
-                                }
-                            }
-                        }
-                        let multi = tokens.len() > 1;
-                        let first = tokens.first().cloned().unwrap_or(token);
-                        let id = self.alloc_id();
-                        let entry = HistoryEntry {
-                            id,
-                            ts: history::now_ts(),
-                            direction: "out".into(),
-                            player: "You".into(),
-                            channel: ch.as_str().into(),
-                            original: msg.to_string(),
-                            translated: Some(tokens.join(" ")),
-                            src_lang: None,
-                            tgt_lang: "enc".into(),
-                            status: "queued".into(),
-                            provider: Some("encrypted".into()),
-                            segments: tokens.clone(),
-                            relay_channel: Some(ch.as_str().into()),
-                            detail: if multi {
-                                Some(format!("{} encrypted messages (long message split)", tokens.len()))
-                            } else {
-                                None
-                            },
-                            confidence: None,
-                        };
-                        self.upsert(entry);
-                        self.enqueue_placeholder(id, ch, "You".into(), preview_of(&first, 60));
-                        self.attach_segments(id, ch, tokens.clone(), preview_of(&first, 60));
-                        if multi {
-                            self.set_notice(
-                                format!(
-                                    "Encrypted -> {} as {} messages (too long for one TF2 chat line)",
-                                    ch.label(),
-                                    tokens.len()
-                                ),
-                                false,
-                            );
-                        } else {
-                            self.set_notice(format!("Encrypted -> {}: {}", ch.label(), preview_of(&first, 76)), false);
-                        }
-                    }
-                    Err(e) => self.set_notice(format!("Encryption failed: {e}"), true),
-                }
+                let id = self.alloc_id();
+                let entry = HistoryEntry {
+                    id,
+                    ts: history::now_ts(),
+                    direction: "out".into(),
+                    player: "You".into(),
+                    channel: "enc".into(),
+                    original: msg.to_string(),
+                    translated: None,
+                    src_lang: None,
+                    tgt_lang: code.clone(),
+                    status: "translating".into(),
+                    provider: None,
+                    segments: Vec::new(),
+                    relay_channel: None,
+                    detail: Some(format!("/encrypt-{code}: translating, then encrypting the result")),
+                    confidence: None,
+                };
+                self.upsert(entry);
+                self.pending_jobs.insert(id, JobKind::EncryptAfterTranslate { channel });
+                self.send_job(id, msg, "auto", &code);
+                self.dbg(&format!("encrypt-{code}: translating message for encryption"));
             }
             Command::Decrypt { text, channel } => {
                 let key = self.cfg.encryption_key();

@@ -715,6 +715,7 @@ impl App {
                 ("/morse <message>", "Convert to International Morse code and send it publicly"),
                 ("/decode <morse>", "Decode Morse code and show the text (nothing is sent)"),
                 ("/encrypt <message>", "Encrypt with your shared key and send an ENC1 token"),
+                ("/encrypt-<code> <msg>", "Translate to that language first, then encrypt the translation and send the ENC1 token (e.g. /encrypt-ru, /encrypt-fr-team)"),
                 ("/decrypt <ENC1…>", "Decrypt an ENC1 token and post the text to party chat as [DEC] text (…-team / …-public override)"),
                 ("/languages", "List available language codes"),
                 ("/help", "Show this command reference"),

@@ -142,6 +142,12 @@ panel in the app:
 
 ## 7. Encryption (shared key)
 
+**Combos:** `/encrypt-<code> <text>` translates into that language first and encrypts the
+result (`/encrypt-ru hello` → token of «привет»); add a channel suffix like any other command:
+`/encrypt-ru-team <text>`, `/encrypt-fr-party <text>`, `/encrypt-de-public <text>`.
+Channel suffixes on their own also work for every sending command: `/ru`, `/ru-team`,
+`/ru-party`, `/morse`, `/morse-team`, `/morse-party`, `/encrypt`, `/encrypt-team`, `/encrypt-party`.
+
 **Long messages:** if the `ENC1.…` token would not fit in one TF2 chat message (127 chars),
 the text is split and sent as several `ENC1.…` tokens, one per chat line. Each token
 decrypts on its own and the other app relays each decrypted chunk, so the full message

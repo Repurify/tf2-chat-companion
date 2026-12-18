@@ -35,6 +35,7 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
    | `/morse <text>` | encode to International Morse and send to public chat (`/morse-team`, `/morse-party` too) |
    | `/decode <morse>` | decode Morse (nothing is sent) |
    | `/encrypt <text>` | encrypt with the shared key and send the `ENC1.` token (`/encrypt-team`, `/encrypt-party` too); a message too long for one TF2 chat line is split into several `ENC1.` messages, each decryptable on its own |
+   | `/encrypt-<code> <text>` | translate into that language first, then encrypt the translation and send the token — channel suffix works too (`/encrypt-ru hello`, `/encrypt-fr-team hello`, `/encrypt-de-party hello`) |
    | `/decrypt <ENC1…>` | decrypt a token and post the text to party chat as `[DEC] …` (`-team` / `-public` override) |
    | `/languages` / `/help` | reference in-app (nothing is sent) |
 

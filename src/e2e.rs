@@ -505,6 +505,23 @@ pub fn run() -> i32 {
         format!("tokens={} fits={each_fits} decrypted={decrypted:?}", long_tokens.len()),
     );
 
+    // /encrypt-<lang>: translate into the language first, then encrypt the translation.
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/encrypt-ru hello".into())));
+    let el_sent = wait_until(|| mock.say_commands().len() > say_before, 12000);
+    let el_cmd = mock.say_commands().into_iter().skip(say_before).next().unwrap_or_default();
+    let el_token = el_cmd
+        .strip_prefix("say \"")
+        .map(|x| x.trim_end_matches('"'))
+        .unwrap_or("");
+    let el_plain = crate::crypto::decrypt("e2e-shared-key", el_token).unwrap_or_default();
+    let el_cyrillic = el_plain.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c));
+    c.check(
+        "/encrypt-ru translates to Russian first, then sends an ENC1 token of the translation",
+        el_sent && el_token.starts_with("ENC1.") && el_cyrillic && el_plain != "hello",
+        format!("token={} plain={el_plain:?}", &el_token.chars().take(16).collect::<String>()),
+    );
+
     // Same command typed in TF2 chat itself (own-player line in console.log).
     let say_before = mock.say_commands().len();
     append_lines(&log_path, &["TestPlayer :  /encrypt typed in chat"]);
