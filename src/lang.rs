@@ -1,5 +1,7 @@
 //! Language registry and offline language detection (whatlang + stopword hints for short text).
 
+use std::collections::HashSet;
+use std::sync::OnceLock;
 use whatlang::{Lang, Script};
 
 #[derive(Debug, Clone, Copy)]
@@ -188,29 +190,18 @@ pub fn detect(text: &str) -> Option<Detection> {
     let mut confidence = info.confidence() as f32;
     let mut reliable = info.is_reliable();
 
-    // Short Latin messages ("hola amigo", "danke") get very low whatlang confidence. A small
-    // stopword hint list resolves the common European languages without a network call.
-    if info.script() == Script::Latin && confidence < 0.6 {
-        if let Some((hint_code, hint_conf)) = hint_language(trimmed) {
-            if hint_conf > confidence {
-                code = hint_code.to_string();
-                confidence = hint_conf;
-                reliable = true;
+    // Latin-script chat: whatlang is unreliable on short chat and swings between English and
+    // random European languages. Decide with word evidence instead: common English words +
+    // English TF2 chat slang vs foreign stopword hints, with English as the tie-breaker.
+    if info.script() == Script::Latin {
+        match latin_refine(trimmed, &code, confidence) {
+            Some(Some((c, cf))) => {
+                code = c.to_string();
+                confidence = cf.max(confidence);
+                reliable = cf >= 0.7;
             }
-        }
-    }
-
-    // Obvious English chat must never be translated: short slang lines ("so tuff", "bc when u
-    // get a kill u hear a bell sound") get small-confidence foreign guesses from whatlang, and
-    // a single shared word (Italian "so") wins the stopword hints. Enough English evidence
-    // overrides any weak non-English result.
-    if info.script() == Script::Latin && code != "en" {
-        let words = words_of(trimmed);
-        let en_hits = words.iter().filter(|w| EN_WORDS.contains(&w.as_str())).count();
-        if en_hits >= 2 || (en_hits >= 1 && (confidence < 0.62 || words.len() == 1)) {
-            code = "en".to_string();
-            confidence = confidence.max((0.6 + 0.05 * en_hits.min(6) as f32).min(0.95));
-            reliable = true;
+            Some(None) => return None, // undetermined: never translate short chat blind
+            None => {}
         }
     }
 
@@ -233,14 +224,6 @@ pub fn detect(text: &str) -> Option<Detection> {
             confidence = refined_conf.max(confidence);
             reliable = confidence >= 0.7;
         }
-    }
-
-    // Short Latin-script chat slang ("gg", "lol", "ok") has no language signal at all; whatlang
-    // still returns an arbitrary guess with near-zero confidence. Treat that as undetermined so
-    // casual chat is never pointlessly translated. Non-Latin scripts stay valid even when the
-    // sentence is short, because the script itself identifies the language family.
-    if info.script() == Script::Latin && confidence < 0.45 {
-        return None;
     }
 
     Some(Detection {
@@ -293,9 +276,8 @@ fn words_of(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Common English words + TF2 chat slang. Also used to override weak non-English guesses:
-/// short English chat ("so tuff", "bc when u get a kill u hear a bell sound") gets misread as
-/// Italian/Portuguese/etc. by whatlang and by single-word stopword collisions (Italian "so").
+/// English chat slang + TF2 vocabulary, on top of the common word list in `en_words.rs`.
+/// Counted as English evidence by [`latin_refine`] (e.g. "tuff", "u", "ngl", "killbind").
 const EN_WORDS: &[&str] = &[
     "the", "and", "you", "what", "how", "why", "where", "when", "this", "that", "with", "have",
     "are", "hello", "thanks", "thank", "please", "pls", "plz", "want", "your", "from", "they",
@@ -323,6 +305,151 @@ const EN_WORDS: &[&str] = &[
     "tho", "while", "before", "after", "until", "since", "without", "between", "took", "take",
     "come", "came", "make", "made", "made", "went", "saw", "boy", "girl", "kids", "kid",
 ];
+
+/// Very common function words of each foreign language, used only as detection evidence for
+/// Latin-script chat (complements the topical hint lists in `HINTS`). Space separated.
+const FOREIGN_EXTRA: &[(&str, &str)] = &[
+    ("es", "que para con por mas más si sí tan pasa esta está estas están estoy tiene tienes tenemos voy vas van vamos ahora luego aqui allí cuando cuándo donde dónde quien quién quienes cuanto como cómo pero porque también tambien nada algo alguien nadie todos todo muy mal malo bueno gran grande nuevo mismo otro otra otros juego jugar jugando equipo partida mapa arma armas dispara matar vida muerte ayuda gracias hola adios adiós buenas buenos días dias noches tarde espera mira oye venga vaya dale jaja jeje es soy eres somos son estan hay tengo ser estar ir ver hacer hace hacen decir dice puedo puedes puede pueden quiero quieres quiere sabes sabe saben habla hablas hablan hablo entiendes entiendo español espanol ingles inglés fuera tio tío tia tía joder vale guay"),
+    ("pt", "que para com sem por mas mais sim nao não eu tu ele ela nos vós eles elas meu minha teu tua seu sua nosso ser estar ter ir vir fazer dizer poder querer dar ver ja já ainda tambem também muito pouco bem mal aqui ali onde quando como quem qual isso isto esse essa este esta aquele aquela vai vou vamos vao vão ta tá to tô esta está estou voce você vocês voces cara mano tlgd")
+        ,
+    ("it", "che non per con tra fra gli uno una di da in su il lo la i le e o ma anche come dove chi cui sei sono siamo siete ho hai ha abbiamo avete hanno sia era essere avere mio tuo suo nostro vostro loro questo questa quello questa sì si no più piu molto poco bene male qui qua adesso ora dopo prima sempre mai niente tutto tutti dove quando perché perche cosa chi"),
+    ("fr", "le la les un une des du de et ou mais que qui quoi dont où quand comment pourquoi je tu il elle on nous vous ils elles me te se lui leur y en ce cet cette ces mon ma mes ton ta tes son sa ses notre nos votre vos est sont es suis sommes êtes etes était etaient être etre avoir ai as a avons avez ont fait faire va vais vas allons allez vont aller peux peut peuvent veux veut veulent sais sait savent pas ne plus moins très tres trop bien mal oui non si ici la là maintenant après apres avant avec sans sur sous dans pour par chez vers entre aussi encore déjà deja jamais toujours rien tout tous toute toutes quelque plusieurs chaque autre autres même meme beaucoup vraiment jamais personne quelqu chose temps fois jour jours soir matin"),
+    ("de", "der die das den dem des ein eine einen einem einer eines und oder aber denn weil dass wenn als wie wo wer was warum wann ich du er sie es wir ihr mein dein sein unser euer mich dich sich uns euch mir dir ihm ihnen ist bin bist sind seid war waren hatte hatten habe hast hat haben habt wird werden wurde wurden gewesen kann kannst können konnen muss musst müssen mussen will willst wollen soll sollst sollen darf darfst dürfen nicht kein keine keinen keinem keiner mit nach bei seit von vom zu zum zur aus auf für fur über uber unter vor hinter neben zwischen durch gegen ohne um bis am im an"),
+    ("nl", "de het een van en in is dat op te zijn met voor niet aan er om ook als bij maar uit die over dan nog naar heeft worden kan wordt wat ik je jij hij zij wij jullie ze zich wel geen hoe wie waar waarom wanneer moet moeten mag maggen wil willen kom komt komen ga gaat gaan was waren ben bent"),
+    ("sv", "och att det som en ett på pa är ar av för for med till den har de inte om men var jag sig från fran vi så sa kan man när nar år ar säger sager hon hans honom mot skulle sin finns bland vad vill spela kommer också ocksa mycket någon nagon du han vi ni en ett för till"),
+    ("da", "og i at det en den til er som på pa de med han af for ikke der var mig sig men et har om vi min havde ham hun nu over da fra du ud sin dem os op man hans hvor eller hvad skal selv her alle vil blev kunne ind når naar være vaere dog noget ville jo deres efter ned skulle denne end dette mit også ogsa under have dig anden hende mine alt meget sit sine vor mod disse hvis din nogle hos blive mange ad bliver hendes været vaeret jer"),
+    ("pl", "nie jest się sie jak co tak to ten ta tego tej tym ale już juz tylko jeszcze może moze mam masz mamy chcesz chce chcę chcemy grac grać gramy gdzie kiedy ktoś ktos nic wszystko bardzo dobrze źle zle dlaczego bo czy lub albo oraz ale przez dla bez pod nad przy"),
+    ("tr", "bir ve bu da de ne ama çok cok daha sonra şimdi simdi gibi için icin var yok evet hayır hayir değil degil ben sen biz siz onlar mi mı mu mü nasıl nasil neden nerede kim kimse hepsi hiç hic"),
+];
+
+/// Word evidence for Latin-script text. Returns `None` to keep whatlang's result,
+/// `Some(Some((code, confidence)))` to override it, `Some(None)` for undetermined text that
+/// must not be translated at all.
+fn latin_refine(text: &str, code: &str, confidence: f32) -> Option<Option<(&'static str, f32)>> {
+    let words = chat_words(text);
+    if words.is_empty() {
+        return None;
+    }
+    let (fcode, fhits) = best_foreign_hints(&words);
+    // English evidence counts only unambiguous English words: a token that is also common in
+    // another language ("so" Italian, "est"/"un"/"des" French, "was"/"du"/"mit" German, "come"
+    // Italian) proves nothing, so shared stopwords never push a foreign line to English.
+    let en_hits = words.iter().filter(|w| en_word(w) && !is_foreign_word(w)).count();
+    // A low-confidence "en" guess from whatlang is no evidence at all ("non*" -> en 0.09,
+    // "no hablo ingles" -> en 0.05): refine those too.
+    if code != "en" || confidence < 0.5 {
+        // English wins when its unambiguous evidence is at least as strong as the best foreign
+        // hint list: English is the common language of TF2 chat and whatlang's guesses on
+        // short Latin lines are mostly noise.
+        if en_hits >= 2 || (en_hits >= 1 && en_hits >= fhits) {
+            let conf = (0.6 + 0.05 * en_hits.min(6) as f32).min(0.95);
+            return Some(Some(("en", conf)));
+        }
+        // A foreign hint list overrides whatlang when it has real evidence (2+ words) or when
+        // whatlang already guessed that same language on one hit.
+        if fhits > 0
+            && (fhits >= 2
+                || code == fcode
+                || (code == "en" && confidence < 0.5 && (fhits >= 2 || words.len() <= 2)))
+            && fhits >= en_hits
+        {
+            let conf = (0.55 + 0.08 * fhits as f32).min(0.95);
+            return Some(Some((fcode, conf)));
+        }
+        // No English words, no real foreign signal, whatlang not confident: short Latin chat
+        // noise / unclear lines -> undetermined, never translated blindly.
+        if fhits <= 1 && en_hits == 0 && confidence < 0.8 {
+            return Some(None);
+        }
+    }
+    None
+}
+
+/// True when the (lowercase) word is a stopword of some other language in our hint lists.
+fn is_foreign_word(word: &str) -> bool {
+    for (c, list) in HINTS {
+        if *c != "en" && list.contains(&word) {
+            return true;
+        }
+    }
+    for (_, extra) in FOREIGN_EXTRA {
+        if extra.split_whitespace().any(|w| w == word) {
+            return true;
+        }
+    }
+    false
+}
+
+fn chat_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_lowercase())
+        .collect()
+}
+
+fn best_foreign_hints(words: &[String]) -> (&'static str, usize) {
+    let mut best: (&'static str, usize) = ("", 0);
+    for (code, list) in HINTS {
+        if *code == "en" {
+            continue;
+        }
+        let extra = FOREIGN_EXTRA
+            .iter()
+            .find(|(c, _)| c == code)
+            .map(|(_, l)| *l)
+            .unwrap_or("");
+        let extra_words: Vec<&str> = extra.split_whitespace().collect();
+        let hits = words
+            .iter()
+            .filter(|w| list.contains(&w.as_str()) || extra_words.contains(&w.as_str()))
+            .count();
+        if hits > best.1 {
+            best = (code, hits);
+        }
+    }
+    best
+}
+
+fn en_set() -> &'static HashSet<&'static str> {
+    static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    SET.get_or_init(|| {
+        let mut set: HashSet<&'static str> = crate::en_words::EN_COMMON.split_whitespace().collect();
+        set.extend(EN_WORDS.iter().copied());
+        set
+    })
+}
+
+/// True when `word` (lowercase) is a common English word or chat slang, allowing simple
+/// inflections (s/es/ed/d/ing/ly/er/ers/est) and a doubled final consonant.
+fn en_word(word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let set = en_set();
+    if set.contains(word) {
+        // One/two-letter entries of the frequency list ("ka", "ga", ...) are noise unless
+        // they are real chat slang ("u", "ok", "gg", "no", "so", ...).
+        if word.chars().count() <= 2 && !EN_WORDS.contains(&word) {
+            return false;
+        }
+        return true;
+    }
+    if word.len() <= 2 {
+        return false;
+    }
+    for suf in ["ing", "est", "ers", "er", "ed", "es", "ly", "s", "d"] {
+        if let Some(stem) = word.strip_suffix(suf) {
+            if stem.len() >= 2 && set.contains(stem) {
+                return true;
+            }
+            let b = stem.as_bytes();
+            if b.len() >= 3 && b[b.len() - 1] == b[b.len() - 2] && set.contains(&stem[..stem.len() - 1]) {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 const HINTS: &[(&str, &[&str])] = &[
     ("en", EN_WORDS),
@@ -444,24 +571,45 @@ mod tests {
     }
 
     #[test]
-    fn obvious_english_slang_is_not_foreign() {
-        for s in [
+    fn obvious_english_chat_is_not_foreign() {
+        for t in [
             "so tuff",
-            "was that tuff to say ?",
-            "bc when u get a kill u hear a bell sound",
-            "ngl that was tuff",
-            "u got a kill lol",
+            "no but",
+            "we?",
+            "hey what",
+            "yes yes",
+            "yeah, what",
+            "what the hell",
+            "who the hell",
+            "what does that mean",
+            "what does that mean *uses fake laugh*",
+            "they just break teleporters",
+            "whys they kicking u",
+            "can't heal me rn",
+            "all good he didn't hate me",
+            "well thats mid honestly",
+            "2 cheaters on the enemy team",
             "gg wp",
             "tuff",
         ] {
-            let d = detect(s).expect("should detect");
-            assert_eq!(d.code, "en", "{s:?} -> {d:?}");
+            let d = detect(t).expect("should detect");
+            assert_eq!(d.code, "en", "{t:?} -> {d:?}");
         }
         // genuine short foreign lines still win
         assert_eq!(detect("hola amigo").unwrap().code, "es");
         assert_eq!(detect("danke schön").unwrap().code, "de");
         assert_eq!(detect("ciao come stai").unwrap().code, "it");
         assert_eq!(detect("bonjour à tous").unwrap().code, "fr");
+        assert_eq!(detect("no hablo ingles").unwrap().code, "es");
+    }
+
+    #[test]
+    fn english_inflections_are_english() {
+        assert!(en_word("kicking"));
+        assert!(en_word("stopped"));
+        assert!(en_word("teleporters"));
+        assert!(en_word("cheaters"));
+        assert!(!en_word("kickkaantunu"));
     }
 
     #[test]

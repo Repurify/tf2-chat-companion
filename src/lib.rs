@@ -8,6 +8,7 @@ pub mod commands;
 pub mod config;
 pub mod crypto;
 pub mod e2e;
+pub mod en_words;
 pub mod engine;
 pub mod history;
 pub mod lang;

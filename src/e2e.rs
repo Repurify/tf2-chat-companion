@@ -301,13 +301,13 @@ pub fn run() -> i32 {
         &log_path,
         &[
             "SlangGuy :  so tuff",
-            "SlangGuy :  bc when u get a kill u hear a bell sound",
+            "SlangGuy :  no but what the hell was that",
         ],
     );
     std::thread::sleep(Duration::from_millis(1800));
     let skipped_after = snapshot(&handle).counters.english_skipped;
     c.check(
-        "English slang ('so tuff', 'bc when u get a kill...') is skipped, not translated",
+        "English slang ('so tuff', 'no but what the hell...') is skipped, not translated",
         mock.say_commands().len() == say_before && skipped_after >= skipped_before + 2,
         format!("skipped {} -> {}", skipped_before, skipped_after),
     );
