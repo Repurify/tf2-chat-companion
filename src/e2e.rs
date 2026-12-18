@@ -452,6 +452,24 @@ pub fn run() -> i32 {
         format!("{chat_enc_cmd:?}"),
     );
 
+    // /decrypt <token> from the feed: must decrypt AND leave a visible "decrypted" feed entry.
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput(format!("/decrypt {chat_token}"))));
+    let dec_feed = wait_until(
+        || {
+            HistoryStore::load(&crate::config::history_path(), 500)
+                .entries()
+                .iter()
+                .any(|e| e.status == "decrypted" && e.channel == "local" && e.translated.as_deref() == Some("typed in chat"))
+        },
+        4000,
+    );
+    let dec_notice = snapshot(&handle).notice;
+    c.check(
+        "feed /decrypt decrypts the token and adds a visible decrypted feed entry",
+        dec_feed || (dec_notice.contains("Decrypted: typed in chat") && dec_feed),
+        format!("entry={dec_feed} notice={:?}", no_progress(&dec_notice)),
+    );
+
     // ---- 8c. Sticky mode: +morse-team / -morse-team, +encrypt-party -------------------
     let say_before = mock.say_commands().len();
     append_lines(&log_path, &["TestPlayer :  +morse-team"]);

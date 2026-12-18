@@ -2057,7 +2057,31 @@ impl Engine {
                     self.set_notice("No encryption key set - open the Encryption page and enter the shared key first", true);
                 } else {
                     match crypto::decrypt(&key, &text) {
-                        Ok(plain) => self.set_notice(format!("Decrypted: {plain}"), false),
+                        Ok(plain) => {
+                            // Also record the result as a visible feed entry: the one-line
+                            // notice is easy to miss (especially when /decrypt was typed in
+                            // TF2 chat while the app window is in the background).
+                            let id = self.alloc_id();
+                            let entry = HistoryEntry {
+                                id,
+                                ts: history::now_ts(),
+                                direction: "out".into(),
+                                player: "You".into(),
+                                channel: "local".into(),
+                                original: text.clone(),
+                                translated: Some(plain.clone()),
+                                src_lang: None,
+                                tgt_lang: "enc".into(),
+                                status: "decrypted".into(),
+                                provider: Some("encrypted".into()),
+                                segments: Vec::new(),
+                                relay_channel: None,
+                                detail: Some("Decrypted locally - not sent to chat".into()),
+                                confidence: None,
+                            };
+                            self.upsert(entry);
+                            self.set_notice(format!("Decrypted: {plain}"), false);
+                        }
                         Err(e) => self.set_notice(format!("Decrypt failed: {e}"), true),
                     }
                 }
