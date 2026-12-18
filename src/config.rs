@@ -140,6 +140,12 @@ pub struct AppConfig {
     /// Relay successfully decrypted incoming ENC1 messages to the relay channel.
     #[serde(default = "default_true")]
     pub encrypt_relay: bool,
+    /// "Arabic for Photoshop/TF2" transform: outgoing Arabic is rewritten into reversed
+    /// Arabic Presentation Forms so TF2's shaping-less left-to-right chat font shows it
+    /// connected and in the right order. Incoming presentation-form text is converted back
+    /// to logical Arabic either way.
+    #[serde(default = "default_true")]
+    pub arabic_fix: bool,
 
     // ---- Output formatting ----
     #[serde(default = "default_true")]
@@ -218,6 +224,7 @@ impl Default for AppConfig {
             morse_relay: true,
             encryption_key_dpapi: None,
             encrypt_relay: true,
+            arabic_fix: true,
             numbering: true,
             use_quotes: true,
             out_channel: default_out_channel(),
@@ -412,6 +419,7 @@ impl AppConfig {
             max_chars: self.max_chars.saturating_sub(margin).max(16),
             max_bytes: self.max_bytes.saturating_sub(margin).max(16),
             numbering: self.numbering,
+            arabic_fix: self.arabic_fix,
         }
     }
 

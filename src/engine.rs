@@ -1084,8 +1084,13 @@ impl Engine {
                 self.limiter.consume();
                 self.next_send_at = now + Duration::from_millis(self.cfg.min_interval_ms.max(100));
                 self.mark_entry_sending(gid);
-                // Remember what we sent so an echo can never be translated again.
+                // Remember what we sent so an echo can never be translated again. Arabic is
+                // sent as reversed presentation forms while the echo is compared after being
+                // converted back to logical Arabic, so remember that form as well.
                 self.recent_out.push_back((normalize_fp(&seg), now));
+                if crate::arabic::contains_presentation_forms(&seg) {
+                    self.recent_out.push_back((normalize_fp(&crate::arabic::unfix_from_tf2(&seg)), now));
+                }
                 while self.recent_out.len() > 64 {
                     self.recent_out.pop_front();
                 }
@@ -1488,7 +1493,20 @@ impl Engine {
         });
     }
 
-    fn process_chat(&mut self, m: chat::ChatMessage) {
+    fn process_chat(&mut self, mut m: chat::ChatMessage) {
+        // Text converted with the "Arabic for TF2" presentation-form trick (by another app
+        // instance) is turned back into logical Arabic first, so detection, translation,
+        // echo-matching and the feed all see normal Arabic.
+        if crate::arabic::contains_presentation_forms(&m.text) {
+            let logical = crate::arabic::unfix_from_tf2(&m.text);
+            if logical != m.text {
+                self.dbg(&format!(
+                    "arabic fix: converted incoming presentation forms -> {}",
+                    preview_of(&logical, 60)
+                ));
+                m.text = logical;
+            }
+        }
         self.counters.received += 1;
         let now = Instant::now();
         let fp = normalize_fp(&m.text);

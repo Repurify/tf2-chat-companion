@@ -52,7 +52,9 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 
 6. **Auto-update** — on startup the app asks the GitHub releases API for the latest release; when a newer tag exists an **Update & restart** button appears (sidebar + General Settings → Updates). It downloads the release `.exe`, swaps the running executable in place (`*.exe.old`) and restarts. *Check for updates* is in General Settings.
 
-7. **Reliability** — incremental `console.log` tailing with rotation/truncation detection, persistent last-processed position (no replay of old lines), duplicate suppression, translation cache, provider fallback chain, message/translation/send queues, grouped delivery with pause/resume/discard/retry, configurable rate limiting tuned to TF2's real chat throttle, disconnect handling (stops mid-group, resumes without duplicates), full history of complete messages and all segments.
+7. **Arabic for TF2** — TF2's chat font draws Arabic letter-by-letter (no shaping, no bidi). Outgoing Arabic (your `/ar …` / `+ar` output, relays, Type-in text) is converted like the classic "Arabic in Photoshop" tools: every letter becomes its Unicode Arabic Presentation Form and Arabic runs are reversed (digits kept, brackets mirrored), so TF2 displays connected right-to-left Arabic. Incoming presentation-form text is converted back to logical Arabic before detection/translation. Short Arabic chat lines are detected as Arabic (whatlang alone often calls them Persian/Urdu). Toggle: hidden config field `arabic_fix` (default true).
+
+8. **Reliability** — incremental `console.log` tailing with rotation/truncation detection, persistent last-processed position (no replay of old lines), duplicate suppression, translation cache, provider fallback chain, message/translation/send queues, grouped delivery with pause/resume/discard/retry, configurable rate limiting tuned to TF2's real chat throttle, disconnect handling (stops mid-group, resumes without duplicates), full history of complete messages and all segments.
 
 ## First-time setup (3 steps)
 
@@ -94,6 +96,7 @@ src/
   translate.rs            providers (Google free endpoint, DeepL, LibreTranslate),
                           input-limit pre-splitting, persistent cache, fallback to Google
   morse.rs                International Morse encoder/decoder + detection
+  arabic.rs               "Arabic for TF2": presentation-form reshape + reversal (fix/unfix)
   crypto.rs               shared-key ChaCha20-Poly1305 encryption for /encrypt, /decrypt
   updater.rs              GitHub release check + in-place exe swap (Update & restart)
   segment.rs              127-char/UTF-8-byte segmentation, prefixes, numbering

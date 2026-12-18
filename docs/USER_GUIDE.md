@@ -82,6 +82,17 @@ recognised) or in the box under the Translator feed (nothing is echoed into chat
 | `/languages` | lists language codes |
 | `/help` | command reference |
 
+### Arabic in TF2
+
+TF2's chat renders Arabic one letter at a time (letters never join, order is mirrored).
+The app applies the classic "Arabic for Photoshop" fix automatically: Arabic text sent to
+TF2 is rewritten into Unicode Arabic Presentation Forms with each Arabic run reversed
+(digits stay in order, brackets are mirrored) so TF2 shows it connected and right-to-left.
+This covers `/ar …` / `+ar` output, incoming relays and anything you type. Text that already
+arrives in that form (from someone else's app) is converted back to normal Arabic before
+detection, translation and the feed. Disable with `"arabic_fix": false` in `config.json`.
+Short Arabic lines are detected as Arabic (instead of whatlang's Persian/Urdu guesses).
+
 ### Sticky mode (`+` / `-`)
 
 Type a `+` command once and every message you type afterwards — in TF2 chat or in the feed

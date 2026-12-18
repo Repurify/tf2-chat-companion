@@ -211,6 +211,16 @@ pub fn detect(text: &str) -> Option<Detection> {
         }
     }
 
+    // Arabic-script chat ("مرحبا", "كيف حالك؟", "سلام") makes whatlang guess between Arabic,
+    // Persian and Urdu with near-zero confidence (short lines often come out as fa/ur).
+    if info.script() == Script::Arabic {
+        if let Some((refined, refined_conf)) = arabic_refine(trimmed, &code) {
+            code = refined.to_string();
+            confidence = refined_conf.max(confidence);
+            reliable = confidence >= 0.7;
+        }
+    }
+
     // Short Latin-script chat slang ("gg", "lol", "ok") has no language signal at all; whatlang
     // still returns an arbitrary guess with near-zero confidence. Treat that as undetermined so
     // casual chat is never pointlessly translated. Non-Latin scripts stay valid even when the
@@ -226,6 +236,40 @@ pub fn detect(text: &str) -> Option<Detection> {
         reliable,
         script: format!("{:?}", info.script()),
     })
+}
+
+/// Arabic-script refinement: whatlang often labels short Arabic chat as Persian or Urdu.
+/// Persian/Urdu-distinctive letters win; otherwise common Arabic words / Arabic-only letters
+/// (ي ك ة ى and hamza forms) identify Arabic, with Arabic as the default for the script.
+fn arabic_refine(text: &str, current: &str) -> Option<(&'static str, f32)> {
+    if text.chars().any(|c| matches!(c, 'ٹ' | 'ڈ' | 'ڑ' | 'ں' | 'ھ' | 'ے' | 'ہ')) {
+        return Some(("ur", 0.8));
+    }
+    if text.chars().any(|c| matches!(c, 'پ' | 'چ' | 'ژ' | 'گ' | 'ک' | 'ی')) {
+        return Some((if current == "ur" { "ur" } else { "fa" }, 0.8));
+    }
+    const WORDS: &[&str] = &[
+        "في", "من", "على", "الى", "إلى", "كيف", "ماذا", "لماذا", "هل", "هذا", "هذه", "هيا", "يلا",
+        "شكرا", "الله", "عليكم", "السلام", "سلام", "مرحبا", "اهلا", "أهلا", "كلام", "لغة", "عربي",
+        "العربية", "ما", "لا", "نعم", "انا", "أنا", "انت", "أنت", "هو", "هي", "احنا", "إحنا", "وين",
+        "ليش", "كذا", "تمام", "طيب", "بس", "خلاص", "روح", "تعال", "وينك", "شلون", "يا", "حبيبي",
+        "والله", "بسرعة", "لما", "بعد", "قبل", "اليوم", "بكرة", "صباح", "الخير", "مساء", "النور",
+    ];
+    let tokens: Vec<&str> = text
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let hits = tokens.iter().filter(|w| WORDS.contains(w)).count();
+    let has_arabic_only = text
+        .chars()
+        .any(|c| matches!(c, 'ي' | 'ك' | 'ة' | 'ى' | 'أ' | 'إ' | 'آ' | 'ؤ' | 'ئ' | 'ء'));
+    if hits > 0 {
+        return Some(("ar", 0.85));
+    }
+    if has_arabic_only || current != "ar" {
+        return Some(("ar", if has_arabic_only { 0.7 } else { 0.55 }));
+    }
+    None
 }
 
 fn words_of(text: &str) -> Vec<String> {
@@ -352,6 +396,14 @@ mod tests {
         assert_eq!(d.code, "zh", "{d:?}");
         let d = detect("안녕하세요 반갑습니다").unwrap();
         assert_eq!(d.code, "ko", "{d:?}");
+    }
+
+    #[test]
+    fn detects_short_arabic_chat_lines() {
+        for s in ["مرحبا", "كيف حالك؟", "سلام", "السلام عليكم", "يا شباب"] {
+            let d = detect(s).unwrap();
+            assert_eq!(d.code, "ar", "{s:?} -> {d:?}");
+        }
     }
 
     #[test]

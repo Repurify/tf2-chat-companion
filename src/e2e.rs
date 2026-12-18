@@ -636,6 +636,44 @@ pub fn run() -> i32 {
         format!("dropped={caps_dropped} extra={}", mock.say_commands().len().saturating_sub(say_before)),
     );
 
+    // ---- 8g. Arabic for TF2: outgoing Arabic -> reversed presentation forms -------------
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("مرحبا".into())));
+    let ar_sent = wait_until(|| mock.say_commands().len() > say_before, 6000);
+    let ar_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
+    let ar_fixed_ok = ar_cmd.starts_with("say \"")
+        && ar_cmd.contains("\u{FE8E}\u{FE92}\u{FEA3}\u{FEAE}\u{FEE3}");
+    c.check(
+        "outgoing Arabic is converted to reversed presentation forms for TF2",
+        ar_sent && ar_fixed_ok,
+        format!("{ar_cmd:?}"),
+    );
+    // Incoming presentation-form text (from another app instance) is converted back to logical
+    // Arabic before detection/translation/feed.
+    let fixed_in = crate::arabic::fix_for_tf2("كيف حالك");
+    let in_line = format!("ArabicPal :  {fixed_in}");
+    append_lines(&log_path, &[in_line.as_str()]);
+    let ar_in = wait_until(
+        || {
+            HistoryStore::load(&crate::config::history_path(), 500)
+                .entries()
+                .iter()
+                .any(|e| {
+                    e.player == "ArabicPal"
+                        && e.original == "كيف حالك"
+                        && e.src_lang.as_deref() == Some("ar")
+                })
+        },
+        12000,
+    );
+    // wait for the translation/relay to finish too (so the notice settles before the next test)
+    let ar_relayed = wait_until(|| mock.say_commands().iter().any(|c| c.contains("[AR] ArabicPal")), 15000);
+    c.check(
+        "incoming presentation-form message is converted back to logical Arabic",
+        ar_in && ar_relayed,
+        format!("entry={ar_in} relayed={ar_relayed}"),
+    );
+
     // ---- 9. utility commands never reach the game ------------------------------------
     let say_before = mock.say_commands().len();
     let mut notices: Vec<String> = Vec::new();

@@ -18,6 +18,9 @@ pub struct SegmentConfig {
     pub max_chars: usize,
     pub max_bytes: usize,
     pub numbering: bool,
+    /// Rewrite Arabic into reversed presentation forms so TF2's chat shows it connected
+    /// (see crate::arabic). Applied to prefix and body before measuring/splitting.
+    pub arabic_fix: bool,
 }
 
 impl Default for SegmentConfig {
@@ -25,7 +28,7 @@ impl Default for SegmentConfig {
         // 127 characters is TF2's documented chat limit. The byte budget uses the same number
         // with the safety margin applied by the caller, and is configurable because the engine
         // is byte-oriented: Cyrillic is 2 bytes per character and CJK is 3.
-        Self { max_chars: 127, max_bytes: 127, numbering: true }
+        Self { max_chars: 127, max_bytes: 127, numbering: true, arabic_fix: true }
     }
 }
 
@@ -84,7 +87,13 @@ pub fn plan(prefix: &str, body: &str, cfg: &SegmentConfig) -> SegmentPlan {
     let max_chars = cfg.max_chars.max(16);
     let max_bytes = cfg.max_bytes.max(16);
     let body = sanitize_body(body);
-    let raw_prefix = prefix.trim_end();
+    // TF2 renders Arabic disconnected and mirrored ("letter by letter"): convert Arabic runs
+    // to reversed presentation forms before measuring, so the 127-byte budget is measured on
+    // what is really sent (presentation forms are 3 UTF-8 bytes per letter).
+    let body = if cfg.arabic_fix { crate::arabic::fix_for_tf2(&body) } else { body };
+    let raw_prefix_raw = prefix.trim_end();
+    let prefix_fixed = if cfg.arabic_fix { crate::arabic::fix_for_tf2(raw_prefix_raw) } else { raw_prefix_raw.to_string() };
+    let raw_prefix = prefix_fixed.as_str();
     let (prefix_used, shortened) = if raw_prefix.is_empty() {
         (String::new(), false)
     } else {
@@ -268,7 +277,7 @@ mod tests {
     use super::*;
 
     fn cfg(max: usize) -> SegmentConfig {
-        SegmentConfig { max_chars: max, max_bytes: max, numbering: true }
+        SegmentConfig { max_chars: max, max_bytes: max, numbering: true, arabic_fix: true }
     }
 
     /// Reverses `plan()`: strips prefix and any " (i/n)" marker, returns the body part.
@@ -442,7 +451,7 @@ mod tests {
 
     #[test]
     fn numbering_can_be_disabled() {
-        let c = SegmentConfig { max_chars: 60, max_bytes: 60, numbering: false };
+        let c = SegmentConfig { max_chars: 60, max_bytes: 60, numbering: false, arabic_fix: true };
         let p = plan("[ES] Player", "This is a long sentence that will need to be split over more than one chat message for sure.", &c);
         assert!(p.segments.len() >= 2);
         for seg in &p.segments {

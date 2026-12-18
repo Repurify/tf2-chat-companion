@@ -2,6 +2,7 @@
 //! console diagnostics tool (`tf2ct`).
 
 pub mod app;
+pub mod arabic;
 pub mod chat;
 pub mod commands;
 pub mod config;
