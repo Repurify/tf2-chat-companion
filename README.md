@@ -51,20 +51,58 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 5. **Shared-key encryption** — set the same secret key on two installs (Encryption page: type one, or *Generate key*, compare the key fingerprint). `/encrypt <message>` posts `ENC1.<base64url>` (ChaCha20-Poly1305, key = SHA-256 of the shared key) to chat; the other app decrypts it, shows the text and relays it to party chat as `[ENC] Name: text`. `/decrypt <ENC1…>` decodes a token and posts it to party chat as `[DEC] …` (`-team` / `-public` override). Tokens are never translated or Morse-processed, and messages with a wrong key are ignored. One token fits one TF2 chat message (~56 bytes of plaintext); longer messages are split and sent as several `ENC1.` tokens (one per chat line), each decryptable on its own.
 
 
-6. **Auto-update** — on startup the app asks the GitHub releases API for the latest release; when a newer tag exists an **Update & restart** button appears (sidebar + General Settings → Updates). It downloads the release `.exe`, swaps the running executable in place (`*.exe.old`) and restarts. *Check for updates* is in General Settings.
+6. **Auto-update** — on startup the app asks the GitHub releases API for the latest release. When a newer tag exists, a small accent **ping dot appears on the right edge of the Settings row** in the sidebar (and an **Update & restart** button + `vX.Y.Z available` shows at the bottom of the sidebar, with details in Settings → About & updates). It downloads the release `.exe`, swaps the running executable in place (`*.exe.old`) and restarts. *Check for updates* is in Settings → About & updates.
 
 7. **Arabic for TF2** — TF2's chat font draws Arabic letter-by-letter (no shaping, no bidi). Outgoing Arabic (your `/ar …` / `+ar` output, relays, Type-in text) is converted like the classic "Arabic in Photoshop" tools: every letter becomes its Unicode Arabic Presentation Form and Arabic runs are reversed (digits kept, brackets mirrored), so TF2 displays connected right-to-left Arabic. Incoming presentation-form text is converted back to logical Arabic before detection/translation. Short Arabic chat lines are detected as Arabic (whatlang alone often calls them Persian/Urdu). Toggle: hidden config field `arabic_fix` (default true).
 
 8. **Reliability** — incremental `console.log` tailing with rotation/truncation detection, persistent last-processed position (no replay of old lines), duplicate suppression, translation cache, provider fallback chain, message/translation/send queues, grouped delivery with pause/resume/discard/retry, configurable rate limiting tuned to TF2's real chat throttle, disconnect handling (stops mid-group, resumes without duplicates), full history of complete messages and all segments.
 
-## First-time setup (3 steps)
+## Setup (first time)
 
-1. **Launch options** — add `-usercon -condebug` to TF2 in Steam (the app also re-enables logging over RCON at connect and on map loads, so `-condebug` is optional if RCON is up). Your `autoexec.cfg` must start the client RCON: `ip 0.0.0.0`, `hostport 27015`, `rcon_password "…"`, `net_start` (as it already does on this machine).
-2. **Start TF2 normally**, then start `TF2 Chat Translator.exe`.
-3. Open **Settings** (sidebar) → *Team Fortress 2 · Client RCON*:
-   - **RCON address**: `0.0.0.0` (or `127.0.0.1`) — wildcard is mapped to `127.0.0.1` for the socket; **port** `27015`
-   - **RCON password**: your `rcon_password` (press **Test**, then **Apply** top-right)
-   The password is stored DPAPI-encrypted for your Windows user and never logged.
+### 1. Steam launch options — add `-usercon -condebug`
+
+Steam → Library → right-click **Team Fortress 2** → *Properties* → *Launch Options*:
+
+```
+-usercon -condebug
+```
+
+- `-usercon` — **required**: lets the app talk to TF2's client RCON.
+- `-condebug` — makes TF2 write `tf/console.log`. **Optional when RCON is up**: the app
+  re-enables console logging itself over RCON (`con_logfile console.log`) when it connects,
+  after map loads and when the log goes idle, and it also enables `tf_mm_partyclient_debug 1`
+  (which is what makes party chat readable).
+
+### 2. Enable the client RCON in `autoexec.cfg`
+
+Edit `Steam/steamapps/common/Team Fortress 2/tf/cfg/autoexec.cfg` (create it if it doesn't
+exist) and add:
+
+```
+ip 0.0.0.0
+hostport 27015
+rcon_password "your-password"
+net_start
+```
+
+- `ip 0.0.0.0` — address the RCON server listens on
+- `hostport 27015` — RCON port
+- `rcon_password "your-password"` — the shared secret; put your own password between the
+  quotes and use the same one in the app (step 4)
+- `net_start` — starts the client RCON server
+
+### 3. Start TF2, then start `TF2 Chat Translator.exe`
+
+Load a map/server first (an empty main menu has no client RCON yet).
+
+### 4. Point the app at RCON
+
+Open **Settings** (sidebar) → *Team Fortress 2 · Client RCON*:
+
+- **RCON address**: `0.0.0.0` (or `127.0.0.1`) — the wildcard is mapped to `127.0.0.1` for the socket; **port** `27015`
+- **RCON password**: the same `rcon_password` you put in `autoexec.cfg` (press **Test**, then **Apply** top-right)
+
+The password is stored DPAPI-encrypted for your Windows user and never logged.
 
 Detailed instructions, provider setup and troubleshooting: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 

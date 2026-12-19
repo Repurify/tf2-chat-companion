@@ -15,15 +15,35 @@ The app has four pages — **Translator**, **Commands**, **Encryption**, **Setti
 
 The app reads chat from `console.log` and sends chat over the game's **client RCON**.
 
-| Requirement | How |
-|---|---|
-| Client RCON listening | In `autoexec.cfg`: `ip 0.0.0.0`, `hostport 27015`, `rcon_password "yourpassword"`, `net_start` — and `-usercon` in Steam launch options. |
-| Console log updating | `-condebug` in Steam launch options (optional but recommended). The app also sends `con_logfile console.log` over RCON when it connects, after map loads, and when the log goes idle. |
-| Party chat readable | Nothing needed — the app sends `tf_mm_partyclient_debug 1` over RCON automatically (session-only client cvar). |
+**Steam launch options** (Steam → right-click Team Fortress 2 → Properties → Launch Options):
 
-* Launch options example: `-usercon -condebug -console`
-* The app never edits `autoexec.cfg` or Steam launch options.
-* TF2 accepts **one RCON connection**: close other RCON tools while the translator runs.
+```
+-usercon -condebug -console
+```
+
+- `-usercon` — **required**: lets the app talk to the client RCON.
+- `-condebug` — makes TF2 write `tf/console.log`. **Optional when RCON is connected**: the app
+  sends `con_logfile console.log` over RCON when it connects, after map loads, and when the
+  log goes idle.
+- `-console` — optional, just opens the developer console at launch.
+
+**`autoexec.cfg`** (`Steam/steamapps/common/Team Fortress 2/tf/cfg/autoexec.cfg` — create it if
+missing):
+
+```
+ip 0.0.0.0
+hostport 27015
+rcon_password "yourpassword"
+net_start
+```
+
+- `ip 0.0.0.0` — listen address, `hostport 27015` — RCON port,
+  `rcon_password "yourpassword"` — shared secret (use the same one in the app; keep the
+  quotes), `net_start` — starts the client RCON server.
+- Party chat readable — nothing else needed: the app sends `tf_mm_partyclient_debug 1` over
+  RCON automatically (session-only client cvar).
+- The app never edits `autoexec.cfg` or Steam launch options.
+- TF2 accepts **one RCON connection**: close other RCON tools while the translator runs.
 
 ## 3. Settings → RCON
 
