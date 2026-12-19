@@ -1,11 +1,11 @@
-# TF2 Chat Translator
+# TF2 Chat Companion
 
 A lightweight Windows companion app for Team Fortress 2 that reads your live game's chat, translates foreign-language messages into English and relays them into your party chat with the speaker's name — and lets you post translations and Morse code back into public, team or party chat with simple `/commands` typed right in TF2's chat box.
 
 Built with Rust + egui/eframe. Single executable, no installer, no injected DLL, no game-file modifications.
 
-- **Executable:** `TF2 Chat Translator.exe` (copy of `target/release/tf2-chat-translator.exe`)
-- **Data folder:** `%APPDATA%\TF2ChatTranslator\` (`config.json`, `history.jsonl`, `cache.json`, `names.json`, `app.log`). The feed starts **empty on every launch** — `history.jsonl` is cleared at startup.
+- **Executable:** `TF2 Chat Companion.exe` (copy of `target/release/tf2-chat-companion.exe`)
+- **Data folder:** `%APPDATA%\TF2ChatCompanion\` (`config.json`, `history.jsonl`, `cache.json`, `names.json`, `app.log`). Updating from an older install named TF2 Chat Translator migrates `%APPDATA%\TF2ChatTranslator\` automatically on first launch (settings, RCON password, encryption key, names cache). The feed starts **empty on every launch** — `history.jsonl` is cleared at startup.
 - **CLI test tool:** `target/release/tf2ct.exe` (`selftest`, `e2e`, `replay`)
 
 ## What it does
@@ -91,7 +91,7 @@ net_start
   quotes and use the same one in the app (step 4)
 - `net_start` — starts the client RCON server
 
-### 3. Start TF2, then start `TF2 Chat Translator.exe`
+### 3. Start TF2, then start `TF2 Chat Companion.exe`
 
 Load a map/server first (an empty main menu has no client RCON yet).
 
@@ -111,7 +111,7 @@ Detailed instructions, provider setup and troubleshooting: [docs/USER_GUIDE.md](
 Requirements: Windows 10/11, Rust stable (`cargo`), MSVC build tools.
 
 ```
-cargo build --release --bin tf2-chat-translator
+cargo build --release --bin tf2-chat-companion
 cargo test                        # unit tests
 cargo build --release --bin tf2ct
 target/release/tf2ct.exe e2e      # 31-check end-to-end suite (mock RCON, temp log, live translation)

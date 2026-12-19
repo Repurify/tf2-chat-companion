@@ -1,6 +1,6 @@
 //! Application configuration and Windows secret storage.
 //!
-//! Everything lives in `%APPDATA%\TF2ChatTranslator\config.json`. The RCON password and API
+//! Everything lives in `%APPDATA%\TF2ChatCompanion\config.json`. The RCON password and API
 //! keys are DPAPI-encrypted for the current Windows user; they are never written in clear
 //! text and never logged.
 
@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::segment::SegmentConfig;
 
-pub const APP_DIR_NAME: &str = "TF2ChatTranslator";
+pub const APP_DIR_NAME: &str = "TF2ChatCompanion";
+/// Folder used by the app under its previous name ("TF2 Chat Translator"); migrated once.
+pub const LEGACY_APP_DIR_NAME: &str = "TF2ChatTranslator";
 pub const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 fn default_host() -> String {
@@ -285,8 +287,32 @@ pub fn data_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("AppData/Roaming"));
     let dir = base.join(APP_DIR_NAME);
+    if !dir.exists() {
+        // One-time migration from the previous app name: keep settings, the DPAPI-encrypted
+        // RCON password / API keys / encryption key, the names cache and the history file.
+        let old = base.join(LEGACY_APP_DIR_NAME);
+        if old.is_dir() && std::fs::rename(&old, &dir).is_err() {
+            let _ = copy_dir(&old, &dir);
+        }
+    }
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+/// Recursively copies a directory tree (fallback for the rename migration when the old folder
+/// is partly locked, e.g. an old app version is still running).
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &dest)?;
+        } else {
+            std::fs::copy(entry.path(), dest)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn config_path() -> PathBuf {

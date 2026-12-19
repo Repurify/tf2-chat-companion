@@ -22,7 +22,7 @@ use crate::config::AppConfig;
 use crate::lang;
 use crate::segment;
 
-pub const UA: &str = "TF2ChatTranslator/1.0 (Windows; TF2 companion utility)";
+pub const UA: &str = "TF2ChatCompanion/1.0 (Windows; TF2 companion utility)";
 pub const PROVIDERS: &[&str] = &["google", "deepl", "libretranslate"];
 
 #[derive(Debug, Clone, PartialEq)]

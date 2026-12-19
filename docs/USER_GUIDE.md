@@ -1,13 +1,14 @@
-# User guide — TF2 Chat Translator
+# User guide — TF2 Chat Companion
 
 The app has four pages — **Translator**, **Commands**, **Encryption**, **Settings**.
 
 ## 1. Install
 
-1. Copy `TF2 Chat Translator.exe` anywhere (no installer needed).
+1. Copy `TF2 Chat Companion.exe` anywhere (no installer needed).
 2. Double-click it. On first run it looks for Team Fortress 2 in the usual Steam libraries
    and pre-fills the `console.log` path.
-3. Settings, history, cache and logs live in `%APPDATA%\TF2ChatTranslator\`
+3. Settings, history, cache and logs live in `%APPDATA%\TF2ChatCompanion\`
+   (an older `%APPDATA%\TF2ChatTranslator\` folder is migrated automatically on first launch)
    (`config.json`, `history.jsonl`, `cache.json`, `names.json`, `app.log`). Nothing is
    written into the TF2 folder.
 
@@ -213,7 +214,7 @@ also cleared automatically on every restart (starts empty when the app launches)
 ## 9. Updates
 
 On startup (and via *Check for updates*) the app asks the GitHub releases API
-(`Repurify/tf2-chat-translator`) for the latest release. When the tag is newer than the
+(`Repurify/tf2-chat-companion`) for the latest release. When the tag is newer than the
 running version a **Update & restart** button appears in the sidebar and in
 Settings → About & updates (with an orange ping dot on the Settings nav item); it downloads
 the release `.exe`, swaps the running executable in place and restarts. `*.exe.old` is
@@ -247,5 +248,6 @@ removed on the next start. The check is anonymous — it needs a public reposito
 
 ## 12. Uninstall
 
-Delete `TF2 Chat Translator.exe` and the folder `%APPDATA%\TF2ChatTranslator`. Nothing else
+Delete `TF2 Chat Companion.exe` and the folder `%APPDATA%\TF2ChatCompanion`
+(plus `%APPDATA%\TF2ChatTranslator` if an old install left it behind). Nothing else
 is touched (no registry keys, no game files, no cfg edits).

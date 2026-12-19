@@ -1,4 +1,4 @@
-//! Dark, compact theme for the TF2 Chat Translator companion app.
+//! Dark, compact theme for the TF2 Chat Companion app.
 //!
 //! Palette: deep charcoal panels, warm TF2 amber accent, steel-blue secondary, colour-coded
 //! deltas for language badges. Fonts are the Windows system fonts (Segoe UI, Consolas and the

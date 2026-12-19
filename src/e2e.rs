@@ -214,7 +214,7 @@ pub fn run() -> i32 {
     std::fs::write(&log_path, "").unwrap();
     // Pre-seed the SteamID → name cache so party-chat tests do not depend on the Steam
     // community XML endpoint.
-    let data_dir = tmp.join("TF2ChatTranslator");
+    let data_dir = tmp.join("TF2ChatCompanion");
     std::fs::create_dir_all(&data_dir).unwrap();
     std::fs::write(
         data_dir.join("names.json"),
@@ -229,7 +229,7 @@ pub fn run() -> i32 {
             return 1;
         }
     };
-    println!("== TF2 Chat Translator end-to-end test (mock RCON on port {}, temp log {}) ==", mock.port, log_path.display());
+    println!("== TF2 Chat Companion end-to-end test (mock RCON on port {}, temp log {}) ==", mock.port, log_path.display());
 
     let mut cfg = AppConfig::default();
     cfg.console_log = log_path.to_string_lossy().to_string();

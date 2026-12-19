@@ -1,4 +1,4 @@
-//! Library root: every module is shared by the GUI (`tf2-chat-translator`) and the
+//! Library root: every module is shared by the GUI (`tf2-chat-companion`) and the
 //! console diagnostics tool (`tf2ct`).
 
 pub mod app;

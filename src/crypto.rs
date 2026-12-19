@@ -1,7 +1,8 @@
 //! Shared-key chat encryption for `/encrypt` and `/decrypt`.
 //!
 //! Messages are encrypted with ChaCha20-Poly1305 under a 32-byte key derived as
-//! `SHA-256("tf2-chat-translator/enc/v1\0" || shared_key)`. The wire format is pure ASCII so
+//! `SHA-256("tf2-chat-translator/enc/v1\0" || shared_key)` (the domain string keeps the app's old
+//! name so tokens stay decryptable after the rename to TF2 Chat Companion). The wire format is pure ASCII so
 //! it survives TF2 chat unmodified:
 //!
 //!   `ENC1.<base64url-nopad( nonce[12] || ciphertext || tag[16] )>`

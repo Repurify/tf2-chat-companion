@@ -53,7 +53,7 @@ struct SecretsDraft {
 pub fn run() -> eframe::Result<()> {
     let cfg = AppConfig::load();
     let mut vb = egui::ViewportBuilder::default()
-        .with_title("TF2 Chat Translator")
+        .with_title("TF2 Chat Companion")
         .with_min_inner_size([760.0, 520.0])
         .with_icon(theme::app_icon());
     match (cfg.window_w, cfg.window_h) {
@@ -62,7 +62,7 @@ pub fn run() -> eframe::Result<()> {
     }
     let options = eframe::NativeOptions { viewport: vb, ..Default::default() };
     eframe::run_native(
-        "TF2 Chat Translator",
+        "TF2 Chat Companion",
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc, cfg)))),
     )
@@ -377,7 +377,7 @@ impl App {
             .frame(Frame::new().fill(panel_fill).inner_margin(egui::Margin::symmetric(12, 8)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("TF2 Chat Translator").size(14.0).strong().color(TEXT));
+                    ui.label(RichText::new("TF2 Chat Companion").size(14.0).strong().color(TEXT));
                     if !shared.sticky.is_empty() {
                         ui.add_space(10.0);
                         ui.label(RichText::new(format!("STICKY {}", shared.sticky)).size(12.0).strong().color(WARN))
@@ -997,7 +997,7 @@ impl App {
                 if ghost_button(ui, "Open data folder").clicked() {
                     let _ = std::process::Command::new("explorer").arg(config::data_dir()).spawn();
                 }
-                ui.label(faint("%APPDATA%\\TF2ChatTranslator"));
+                ui.label(faint("%APPDATA%\\TF2ChatCompanion"));
             });
             ui.add_space(4.0);
             if let Some((msg, err, _)) = &self.flash {

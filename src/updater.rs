@@ -11,8 +11,8 @@
 use std::io::Read;
 use std::time::Duration;
 
-pub const REPO: &str = "Repurify/tf2-chat-translator";
-const UA: &str = "tf2-chat-translator";
+pub const REPO: &str = "Repurify/tf2-chat-companion";
+const UA: &str = "tf2-chat-companion";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum UpdState {

@@ -122,7 +122,7 @@ pub fn cli_main(args: &[String]) -> i32 {
 
 fn print_usage() {
     println!(
-        "tf2ct - TF2 Chat Translator diagnostics\n\
+        "tf2ct - TF2 Chat Companion diagnostics\n\
          \n\
          tf2ct selftest [--net]                     run built-in checks (add --net for live providers)\n\
          tf2ct e2e                                  end-to-end pipeline test against a mock RCON server\n\
@@ -168,7 +168,7 @@ impl Checker {
 fn run_selftest(net: bool) -> i32 {
     let mut c = Checker::new();
     let cfg = AppConfig::load();
-    println!("== TF2 Chat Translator self-test ==");
+    println!("== TF2 Chat Companion self-test ==");
     println!("data dir: {}", config::data_dir().display());
     println!("config:   {}", config::config_path().display());
     println!("tf2 dir:  {}", if cfg.tf2_dir.is_empty() { "(not detected)" } else { cfg.tf2_dir.as_str() });

@@ -2487,8 +2487,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "tf2-chat-translator"
-version = "1.8.10"
+name = "tf2-chat-companion"
+version = "1.9.0"
 dependencies = [
  "base64",
  "chacha20poly1305",

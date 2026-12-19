@@ -1,4 +1,4 @@
-# Test report — TF2 Chat Translator
+# Test report — TF2 Chat Companion
 
 Date: 2026-12-17. Host: Windows 11, Rust stable (MSVC). Game: Team Fortress 2 64-bit client
 (`tf_win64.exe`) in a Steam library folder, `console.log` 36 MB of

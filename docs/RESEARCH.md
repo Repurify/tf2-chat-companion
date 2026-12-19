@@ -1,4 +1,4 @@
-# Technical research — TF2 Chat Translator
+# Technical research — TF2 Chat Companion
 
 This document records what was investigated before and during development, what is confirmed
 by testing against a live TF2 client, and what remains unverified. Nothing in the app relies
@@ -111,7 +111,7 @@ the app resolves `[U:1:…]` to a name by:
 2. Fallback: Steam Community public profile XML
    (`https://steamcommunity.com/profiles/<steamid64>/?xml=1`, no API key) — can return HTTP
    429 when rate-limited.
-3. Cached in `%APPDATA%\TF2ChatTranslator\names.json`; unresolved players keep their
+3. Cached in `%APPDATA%\TF2ChatCompanion\names.json`; unresolved players keep their
    `[U:1:…]` placeholder.
 
 Own party-chat lines are recognised by the own SteamID learned from `status` (or from the
@@ -238,7 +238,7 @@ with a bounded command channel. No blocking network calls on the UI thread.
 
 ## 7c. Self-update
 
-- Checks `https://api.github.com/repos/Repurify/tf2-chat-translator/releases/latest`
+- Checks `https://api.github.com/repos/Repurify/tf2-chat-companion/releases/latest`
   (anonymous, 8 s timeout) on startup and from *Check for updates*. Compares `tag_name`
   against `CARGO_PKG_VERSION` (`is_newer`: numeric dot comparison).
 - Picks the first release asset whose name ends with `.exe`. Download (60 s timeout) is

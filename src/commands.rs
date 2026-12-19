@@ -172,7 +172,7 @@ pub fn help_text() -> String {
         .map(|l| l.code)
         .collect();
     format!(
-        "TF2 Chat Translator commands\n\
+        "TF2 Chat Companion commands\n\
          ----------------------------------------\n\
          /<code> <message>   Translate <message> into that language and send it to public chat\n\
          /<code>-team <msg>  Same, but send the translation to team chat (/<code>-party for party chat)\n\
