@@ -43,7 +43,7 @@ net_start
 - Party chat readable — nothing else needed: the app sends `tf_mm_partyclient_debug 1` over
   RCON automatically (session-only client cvar).
 - The app never edits `autoexec.cfg` or Steam launch options.
-- TF2 accepts **one RCON connection**: close other RCON tools while the translator runs.
+- TF2's client RCON allows several simultaneous connections — other RCON tools (Demo Analyzer, etc.) can run alongside. Run only **one copy of the translator** at a time, otherwise both copies translate and send the same lines.
 
 ## 3. Settings → RCON
 
@@ -223,7 +223,7 @@ removed on the next start. The check is anonymous — it needs a public reposito
 
 | Symptom | Cause / fix |
 |---|---|
-| "Timed out waiting for the RCON auth response" | Another RCON tool is connected (TF2 allows one client). Close it, press Reconnect. Check RCON password/port. |
+| "Timed out waiting for the RCON auth response" | TF2 isn't in a map yet, or the RCON password/port doesn't match your `autoexec.cfg`. Check those and press Reconnect — other RCON tools running at the same time are fine. |
 | RCON offline / refused | TF2 not running, `-usercon` missing, or `autoexec.cfg` did not start RCON (`ip 0.0.0.0`, `hostport 27015`, `rcon_password`, `net_start`). |
 | Console log says file not found | Set TF2 folder (*Auto-detect*) or the `console.log` path. Add `-condebug` to launch options. |
 | Chat works but commands do nothing | Your message must come from your own player line in `console.log`. In party chat you must be in a party; the app sends `tf_mm_partyclient_debug 1` automatically when RCON is connected. Check *Run /commands typed in TF2 chat* is ticked. |

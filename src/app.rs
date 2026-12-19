@@ -250,7 +250,7 @@ impl App {
                             let _ = tx.send(Ok(format!("RCON OK - {} answered in {ms} ms (echo test passed)", conn.addr())));
                         }
                         _ => {
-                            let _ = tx.send(Err("Authenticated but no echo reply - is another RCON tool connected?".into()));
+                            let _ = tx.send(Err("Authenticated but no echo reply - check the RCON port/password and that TF2 is in a map".into()));
                         }
                     }
                 }

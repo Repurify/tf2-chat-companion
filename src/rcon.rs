@@ -128,7 +128,7 @@ impl RconClient {
         }
         if !authenticated {
             return Err(
-                "Timed out waiting for the RCON auth response - TF2 accepts one RCON client at a time, so close/stop any other RCON tool and retry"
+                "Timed out waiting for the RCON auth response - make sure TF2 is in a map and the RCON password/port match your autoexec.cfg"
                     .to_string(),
             );
         }

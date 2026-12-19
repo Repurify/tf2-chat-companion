@@ -160,7 +160,7 @@ docs/
 ## Known limitations
 
 - **Party chat** is not written to `console.log` by TF2 itself. The app enables `tf_mm_partyclient_debug 1` (a plain client cvar) which makes TF2 log party chat lines `[PartyClientDbg] [Chat] [U:1:…] …`; the app parses those and resolves SteamIDs to names via the RCON `status` list. Party chat in a party of one is verified live; a second party member could not be tested.
-- TF2 allows **one RCON client** at a time — close other RCON tools while the translator is connected.
+- TF2's client RCON accepts **multiple connections at the same time** — other RCON tools (e.g. Demo Analyzer) can keep running alongside the translator. Only run **one copy of the translator itself**: two copies would process the same chat lines and send duplicate messages.
 - **TF2's server-side chat throttle** silently drops messages sent less than ~1 s apart (measured). The app spaces output and accounts for your own chat lines; replies therefore appear ~1.5 s after you type a command, and bursts may wait ~5 s.
 - The default translation provider is Google's free web endpoint (no key, unofficial). For guaranteed availability configure DeepL or a self-hosted LibreTranslate (which is also the offline/Argos route). DeepL and LibreTranslate code paths are implemented but were not exercised against live keys in the test environment.
 - Argos Translate is not bundled as a Python dependency; offline translation is supported through `libretranslate` pointed at a local instance (which can use Argos models).

@@ -29,9 +29,12 @@ Environment used for all live verification: Windows 11, Team Fortress 2 64-bit c
 * Protocol: Source RCON over TCP — 4-byte little-endian size, 4-byte id, 4-byte type,
   payload, two NULs. `SERVERDATA_AUTH` (3) + empty `SERVERDATA_RESPONSE_VALUE`; auth failure
   is answered with id −1. `SERVERDATA_EXECCOMMAND` (2) executes a client console command.
-* **Single client:** only one RCON connection is accepted at a time. A second client's auth
-  request hangs until timeout. Confirmed live (second client times out; the app surfaces this
-  as "Timed out waiting for the RCON auth response — TF2 accepts one RCON client at a time").
+* **Multiple simultaneous clients:** TF2's client RCON accepts several connections at once.
+  Verified live: three established connections to the same `hostport` coexisted (the translator
+  plus Demo Analyzer and another RCON tool). An earlier note here claiming only one client is
+  accepted was wrong — the timeout seen then was TF2 not being in a map / wrong credentials.
+  Only the translator itself must not run twice (two copies would translate and send the same
+  chat lines).
 * **Multi-packet replies:** long output (e.g. `status`, `cvarlist`) arrives as several
   response packets with the same id. The client accumulates them.
 * Commands used by the app: `say "text"`, `say_team "text"`, `say_party "text"`, `echo`,
