@@ -113,6 +113,34 @@ pub struct SharedState {
     pub sticky: String,
 }
 
+/// Player-name comparison that ignores case and zero-width/bidi decorations. Some TF2 names
+/// carry invisible characters and console.log, the RCON `name` reply and the `status` list do
+/// not always agree on them, so strip them on both sides before comparing.
+fn norm_name(s: &str) -> String {
+    s.chars()
+        .filter(|c| {
+            !matches!(
+                *c,
+                '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{206F}'
+                    | '\u{FEFF}'
+                    | '\u{00AD}'
+                    | '\u{180E}'
+            )
+        })
+        .map(|c| match c as u32 {
+            // fullwidth ASCII (e.g. "ｔｅｓｔ") -> ASCII
+            0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            0x3000 => ' ',
+            _ => c,
+        })
+        .flat_map(|c| c.to_lowercase())
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 pub struct EngineHandle {
     pub tx: Sender<EngineMsg>,
     pub shared: Arc<Mutex<SharedState>>,
@@ -1392,8 +1420,11 @@ impl Engine {
         }
         // TF2's client `status` player list is printed to console.log; the RCON reply body for
         // `status` is empty on current builds. Learn player names / our own SteamID from these
-        // lines as they stream past (status is requested every ~25 s).
-        let trimmed_line = line.trim_start();
+        // lines as they stream past (status is requested every ~25 s). With `con_timestamp 1`
+        // every line carries a "M/D/YYYY - HH:MM:SS: " prefix first, so strip it before the
+        // `#` check or status lines are never recognised on timestamped logs.
+        let status_line = chat::strip_timestamp_prefix(line).unwrap_or(line);
+        let trimmed_line = status_line.trim_start();
         if trimmed_line.starts_with('#') && trimmed_line.contains("[U:1:") {
             self.apply_status(trimmed_line);
         }
@@ -1468,7 +1499,7 @@ impl Engine {
         // afterwards follows renames of the same SteamID.
         if let Some(own_sid) = self.own_steam_id.clone() {
             if let Some((_, name)) = players.iter().find(|(sid, _)| *sid == own_sid) {
-                if !name.eq(&self.own_name) && self.cfg.own_name.trim().is_empty() {
+                if norm_name(name) != norm_name(&self.own_name) && self.cfg.own_name.trim().is_empty() {
                     self.dbg(&format!("own name updated from status: {name}"));
                     self.own_name = name.clone();
                 }
@@ -1476,7 +1507,7 @@ impl Engine {
         } else if !self.own_name.is_empty() {
             if let Some((sid, _)) = players
                 .iter()
-                .find(|(_, name)| name.eq_ignore_ascii_case(&self.own_name))
+                .find(|(_, name)| norm_name(name) == norm_name(&self.own_name))
             {
                 self.own_steam_id = Some(sid.clone());
                 self.dbg(&format!("learned own SteamID from status: {sid}"));
@@ -1508,7 +1539,7 @@ impl Engine {
         match name {
             Some(n) => {
                 if !self.own_name.is_empty()
-                    && n.eq_ignore_ascii_case(&self.own_name)
+                    && norm_name(&n) == norm_name(&self.own_name)
                     && self.own_steam_id.is_none()
                 {
                     self.own_steam_id = Some(steam_id.clone());
@@ -1571,7 +1602,7 @@ impl Engine {
                 break;
             }
         }
-        let is_own = (!self.own_name.is_empty() && m.player.eq_ignore_ascii_case(&self.own_name))
+        let is_own = (!self.own_name.is_empty() && norm_name(&m.player) == norm_name(&self.own_name))
             || (m.steam_id.is_some() && m.steam_id == self.own_steam_id);
         // An echo is OUR OWN text coming back from TF2: same fingerprint AND the local player
         // (or our own SteamID) as the sender. Identical text from somebody else is a real
@@ -2522,4 +2553,11 @@ mod tests {
         assert_eq!(normalize_fp("Привет,   как дела?"), "привет как дела");
         assert_eq!(normalize_fp("a\nb\tc"), "a b c");
     }
+    #[test]
+    fn norm_name_ignores_invisible_and_fullwidth_decoration() {
+        assert_eq!(norm_name("ｔｅｓｔ\u{200b}"), norm_name("test"));
+        assert_eq!(norm_name("  Player\u{2060}\u{200d}One "), norm_name("playerone"));
+        assert_ne!(norm_name("test"), norm_name("test2"));
+    }
+
 }

@@ -95,9 +95,85 @@ fn parse_party_debug_line(raw: &str) -> Option<ChatMessage> {
     })
 }
 
+/// Some TF2 setups enable `con_timestamp 1`, which prefixes every console line with
+/// `M/D/YYYY - HH:MM:SS: `. Returns the rest of the line when that prefix is present so the
+/// chat parser can handle timestamped logs normally.
+pub fn strip_timestamp_prefix(s: &str) -> Option<&str> {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let digits = |i: &mut usize| -> usize {
+        let st = *i;
+        while *i < b.len() && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i - st
+    };
+    let n = digits(&mut i);
+    if n == 0 || n > 2 || i >= b.len() || b[i] != b'/' {
+        return None;
+    }
+    i += 1;
+    let n = digits(&mut i);
+    if n == 0 || n > 2 || i >= b.len() || b[i] != b'/' {
+        return None;
+    }
+    i += 1;
+    let n = digits(&mut i);
+    if n != 4 {
+        return None;
+    }
+    if i + 3 > b.len() || &b[i..i + 3] != b" - " {
+        return None;
+    }
+    i += 3;
+    let n = digits(&mut i);
+    if n == 0 || n > 2 || i >= b.len() || b[i] != b':' {
+        return None;
+    }
+    i += 1;
+    let n = digits(&mut i);
+    if n != 2 || i >= b.len() || b[i] != b':' {
+        return None;
+    }
+    i += 1;
+    let n = digits(&mut i);
+    if n != 2 {
+        return None;
+    }
+    if i < b.len() && b[i] == b':' {
+        i += 1;
+    }
+    while i < b.len() && b[i] == b' ' {
+        i += 1;
+    }
+    Some(&s[i..])
+}
+
+/// Removes zero-width / bidi / BOM characters (decorated player names and junk chat lines
+/// contain them; a message of only these characters is empty).
+fn strip_zero_width(s: &str) -> String {
+    s.chars()
+        .filter(|c| {
+            !matches!(
+                *c,
+                '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{206F}'
+                    | '\u{FEFF}'
+                    | '\u{00AD}'
+                    | '\u{180E}'
+            )
+        })
+        .collect()
+}
+
 /// Parses one console.log line. Returns `None` for anything that is not a text chat message.
 pub fn parse_chat_line(line: &str) -> Option<ChatMessage> {
-    let raw = line.trim_end_matches(['\r', '\n']).to_string();
+    let full = line.trim_end_matches(['\r', '\n']);
+    let raw = match strip_timestamp_prefix(full) {
+        Some(rest) => rest.to_string(),
+        None => full.to_string(),
+    };
     if let Some(m) = parse_party_debug_line(&raw) {
         return Some(m);
     }
@@ -135,7 +211,7 @@ pub fn parse_chat_line(line: &str) -> Option<ChatMessage> {
     let rest = rest.strip_prefix(' ').unwrap_or(rest);
     let sep = rest.find(" :  ")?;
     let player = rest[..sep].trim();
-    let text = rest[sep + 4..].trim();
+    let text = strip_zero_width(rest[sep + 4..].trim());
     if player.is_empty() || text.is_empty() {
         return None;
     }
@@ -164,12 +240,38 @@ pub fn parse_chat_line(line: &str) -> Option<ChatMessage> {
         text: text.to_string(),
         raw,
         steam_id: None,
+
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_timestamped_console_lines() {
+        // `con_timestamp 1` prefixes every console line with "M/D/YYYY - HH:MM:SS: ".
+        let m = parse_chat_line("12/20/2026 - 14:50:39: *SPEC* Player :  Привет, как дела?").unwrap();
+        assert_eq!(m.channel, Channel::Public);
+        assert_eq!(m.player, "Player");
+        assert_eq!(m.text, "Привет, как дела?");
+        assert!(m.spec);
+        let m = parse_chat_line("12/20/2026 - 14:45:05: (TEAM) PlayerTwo :  hallo").unwrap();
+        assert_eq!(m.channel, Channel::Team);
+        assert_eq!(m.player, "PlayerTwo");
+        let m = parse_chat_line("1/2/2026 - 3:04:05: Foo :  bar").unwrap();
+        assert_eq!(m.player, "Foo");
+        // timestamped party-chat debug lines work too
+        let m = parse_chat_line(
+            "12/20/2026 - 14:45:04: [PartyClientDbg] [Chat] [U:1:123456] [k_eTFPartyChatType_MemberChat (1)]: /fr hey",
+        )
+        .unwrap();
+        assert_eq!(m.channel, Channel::Party);
+        // zero-width-only junk lines are dropped
+        assert!(parse_chat_line("12/20/2026 - 14:51:29: \u{200b}\u{2060}Player :  \u{200b}\u{200c}").is_none());
+        // normal lines still parse
+        assert!(parse_chat_line("PlayerOne :  hi").is_some());
+    }
 
     #[test]
     fn parses_public_chat() {
@@ -277,5 +379,12 @@ mod tests {
         let m = parse_chat_line("PlayerX :  all i got is 20ref").unwrap();
         assert_eq!(m.player, "PlayerX");
         assert_eq!(m.text, "all i got is 20ref");
+    }
+    #[test]
+    fn timestamped_status_lines_strip_to_hash() {
+        let l = "12/20/2026 - 16:05:32: #    287 \"Player\"   [U:1:123456]    29:03       54    0 active";
+        let rest = strip_timestamp_prefix(l).unwrap();
+        assert!(rest.starts_with('#'), "{rest:?}");
+        assert!(rest.contains("[U:1:123456]"));
     }
 }
