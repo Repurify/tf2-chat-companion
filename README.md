@@ -67,6 +67,8 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 
 ![TF2 Chat Companion app window — Translator feed, Commands, Encryption and Settings pages](docs/screenshot.png)
 
+![Live in-game example — Russian chat translated and relayed to party chat as [RU] Name: stuck to the chair / bad (names blurred)](docs/in-game-translation.png)
+
 ![TF2 Chat Companion banner — TF2-style orange emblem with chat bubbles](docs/banner.png)
 
 ## Requirements

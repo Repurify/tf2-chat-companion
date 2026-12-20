@@ -159,6 +159,9 @@
 
 <h2>Screenshot</h2>
 <img class="shot" src="screenshot.png" alt="TF2 Chat Companion app window — Translator feed, Commands, Encryption and Settings pages" width="1244" height="770">
+<h3>Live in-game example</h3>
+<p>Incoming Russian chat (<code>к стулу прилип</code> → <em>stuck to the chair</em>, <code>плохой</code> → <em>bad</em>) translated and relayed to party chat as <code>[RU] Name: …</code> — player names blurred.</p>
+<img class="shot" src="in-game-translation.png" alt="TF2 in-game chat showing Russian messages translated into English and relayed to party chat as [RU] Name: stuck to the chair and [RU] Name: bad (names blurred)" width="607" height="140" style="max-width:607px">
 
 <h2>How it works</h2>
 <p>TF2 Chat Companion is an external companion tool — it does not touch the game process. It tails <code>tf/console.log</code> for incoming public, team and party chat, and sends your outgoing messages through TF2's client RCON (<code>say</code>, <code>say_team</code>, <code>say_party</code>). It needs two standard TF2 settings:</p>
