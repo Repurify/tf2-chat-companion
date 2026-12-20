@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TF2 Chat Companion Commands — /ru, /morse, /encrypt, /auto and more (TF2 chat translator)</title>
+<meta name="description" content="Full list of TF2 Chat Companion chat commands for Team Fortress 2: /ru /fr /de /es translate-and-send, /auto, /detect, /morse, /decode, /encrypt, /decrypt and sticky +ru/+morse/+encrypt modes, with -team and -party channel variants.">
+<link rel="canonical" href="https://repurify.github.io/tf2-chat-companion/commands.html">
+<link rel="icon" type="image/png" href="favicon.png">
+<meta property="og:type" content="article">
+<meta property="og:title" content="TF2 Chat Companion Commands — TF2 chat translator commands">
+<meta property="og:description" content="Every /command and sticky +command in TF2 Chat Companion: translate and send, Morse code, encrypt/decrypt and more.">
+<meta property="og:url" content="https://repurify.github.io/tf2-chat-companion/commands.html">
+<meta property="og:image" content="https://repurify.github.io/tf2-chat-companion/banner.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "TF2 Chat Companion", "item": "https://repurify.github.io/tf2-chat-companion/" },
+        { "@type": "ListItem", "position": 2, "name": "Commands", "item": "https://repurify.github.io/tf2-chat-companion/commands.html" }
+      ]
+    },
+    {
+      "@type": "TechArticle",
+      "headline": "TF2 Chat Companion commands",
+      "about": "TF2 Chat Companion chat commands for Team Fortress 2",
+      "inLanguage": "en",
+      "url": "https://repurify.github.io/tf2-chat-companion/commands.html",
+      "isPartOf": { "@type": "WebSite", "name": "TF2 Chat Companion", "url": "https://repurify.github.io/tf2-chat-companion/" }
+    }
+  ]
+}
+</script>
+<style>
+  :root { --bg:#1b1e23; --panel:#24282e; --line:#3a3f47; --orange:#d2703a; --orange2:#e88a50; --cream:#f2e9cf; --dim:#b9b19a; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; background:var(--bg); color:var(--cream); font:16px/1.6 "Segoe UI", system-ui, Arial, sans-serif; }
+  a { color:var(--orange2); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 28px 20px 40px; }
+  .crumb { font-size:14px; color:var(--dim); margin-bottom:14px; }
+  h1 { font-size: 36px; line-height:1.2; margin: 0 0 8px; }
+  h2 { font-size: 24px; margin: 30px 0 8px; }
+  p { color: var(--cream); }
+  p.lead { color: var(--dim); }
+  code { font-family: Consolas, ui-monospace, monospace; }
+  table { border-collapse: collapse; width:100%; margin:10px 0; }
+  th, td { text-align:left; border-bottom:1px solid var(--line); padding:8px 10px; vertical-align:top; }
+  th { color: var(--orange2); }
+  pre { background: var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow:auto; }
+  footer { border-top:1px solid var(--line); margin-top:40px; padding-top:18px; color: var(--dim); font-size:14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="crumb"><a href="./">TF2 Chat Companion</a> › Commands</div>
+<h1>TF2 Chat Companion commands</h1>
+<p class="lead">Type these in TF2's chat box (or the app's box). Nothing is sent until you type a command or message with the app running. Channels: public by default; add <code>-team</code> or <code>-party</code> to send to team or party chat.</p>
+
+<h2>Translate and send</h2>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td><code>/&lt;code&gt; &lt;message&gt;</code></td><td>Translate <code>&lt;message&gt;</code> into that language and send it to public chat. Example: <code>/ru hello, how are you</code> sends the Russian translation. Codes: <code>/ru /fr /de /es /it /pt /nl /pl /sv /tr /uk /cs /ro /el /ar /he /hi /ja /ko /zh /vi /th /id /fi /hu /bg /da /no …</code> (<code>/languages</code> lists them all).</td></tr>
+  <tr><td><code>/&lt;code&gt;-team &lt;msg&gt;</code></td><td>Same, but the translation goes to team chat. Example: <code>/de-team hello</code>.</td></tr>
+  <tr><td><code>/&lt;code&gt;-party &lt;msg&gt;</code></td><td>Same, but send the translation to party chat. Example: <code>/fr-party hello</code>.</td></tr>
+  <tr><td><code>/auto &lt;message&gt;</code></td><td>Detect the source language automatically and translate into the configured target language (English by default).</td></tr>
+  <tr><td><code>/detect &lt;message&gt;</code></td><td>Show the detected language — nothing is sent.</td></tr>
+  <tr><td><code>/languages</code></td><td>List all available language codes.</td></tr>
+</table>
+
+<h2>Morse code</h2>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td><code>/morse &lt;message&gt;</code></td><td>Convert the message to Morse code and send it publicly.</td></tr>
+  <tr><td><code>/morse-team &lt;msg&gt;</code></td><td>Morse to team chat.</td></tr>
+  <tr><td><code>/morse-party &lt;msg&gt;</code></td><td>Morse to party chat.</td></tr>
+  <tr><td><code>/decode &lt;morse&gt;</code></td><td>Decode Morse code without sending anything.</td></tr>
+</table>
+<p>Incoming Morse code in chat is also decoded and relayed as <code>[MORSE DECODED] …</code>.</p>
+
+<h2>Encryption</h2>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td><code>/encrypt &lt;msg&gt;</code></td><td>Encrypt with your shared key (ChaCha20-Poly1305) and send the <code>ENC1.</code> token to public chat.</td></tr>
+  <tr><td><code>/encrypt-team &lt;msg&gt;</code></td><td>Same, to team chat.</td></tr>
+  <tr><td><code>/encrypt-party &lt;msg&gt;</code></td><td>Same, to party chat.</td></tr>
+  <tr><td><code>/encrypt-&lt;code&gt; &lt;msg&gt;</code></td><td>Translate to that language first, then encrypt and send. Example: <code>/encrypt-ru hello</code>.</td></tr>
+  <tr><td><code>/encrypt-&lt;code&gt;-team &lt;msg&gt;</code> / <code>-party</code></td><td>Combined: translate, encrypt, and send to team / party chat (e.g. <code>/encrypt-fr-team hello</code>).</td></tr>
+  <tr><td><code>/decrypt &lt;ENC1…&gt;</code></td><td>Decrypt an <code>ENC1.</code> token and post the plain text to party chat as <code>[DEC] …</code>. Add <code>-team</code>/<code>-public</code> to override.</td></tr>
+</table>
+<p>Other players using TF2 Chat Companion with the same shared key auto-decrypt your tokens and relay them as <code>[ENC] Name: text</code>. Long messages are split into several independently decryptable tokens.</p>
+
+<h2>Sticky modes (+ / -)</h2>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td><code>+&lt;code&gt;</code> / <code>+&lt;code&gt;-team</code> / <code>+&lt;code&gt;-party</code></td><td>Every plain message you type is translated into that language and sent there. Example: <code>+de</code>. Turn off with <code>-de</code>.</td></tr>
+  <tr><td><code>+morse</code> / <code>+morse-team</code> / <code>+morse-party</code></td><td>Every plain message is sent as Morse code. Off: <code>-morse</code>.</td></tr>
+  <tr><td><code>+encrypt</code> / <code>+encrypt-team</code> / <code>+encrypt-party</code></td><td>Every plain message is encrypted and sent as an <code>ENC1.</code> token. Off: <code>-encrypt</code>.</td></tr>
+  <tr><td><code>+auto</code></td><td>Every plain message is auto-detected and translated to the target language. Off: <code>-auto</code>.</td></tr>
+</table>
+<p>Slash commands still work while a sticky mode is active. Plain text without a leading <code>/</code> is sent as typed to the configured outgoing channel (or through the active sticky mode).</p>
+
+<h2>Examples</h2>
+<pre><code>/ru hello, how are you          → sends the Russian translation publicly
+/de-team push the cart           → German translation in team chat
+/fr-party see you at mid         → French translation in party chat
+/morse SOS HELP                  → ... --- ...   .... . .-.. .--.
+/encrypt-ru meet at spawn        → ENC1.… token (Russian plaintext)
++de                               → every message you type is sent in German
+-de                               → back to normal</code></pre>
+
+<p><a href="./">← TF2 Chat Companion home</a> · <a href="https://github.com/Repurify/tf2-chat-companion">GitHub source</a> · <a href="https://github.com/Repurify/tf2-chat-companion/releases/latest">Download</a></p>
+<footer>TF2 Chat Companion — Team Fortress 2 chat translator &amp; party chat companion app. Not affiliated with Valve Corporation.</footer>
+</div>
+</body>
+</html>

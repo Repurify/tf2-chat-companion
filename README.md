@@ -1,4 +1,10 @@
+<p align="center"><img src="docs/logo-256.png" width="128" alt="TF2 Chat Companion logo"></p>
+
 # TF2 Chat Companion
+
+**TF2 Chat Companion** is a free Team Fortress 2 chat translator and companion app for Windows: it reads your live game's chat, translates foreign-language messages into English, relays the translations into your party chat, and adds chat commands, sticky modes, Morse code and shared-key encryption to TF2.
+
+**Website:** https://repurify.github.io/tf2-chat-companion/ · **Download:** [latest release](https://github.com/Repurify/tf2-chat-companion/releases/latest) · **Command list:** https://repurify.github.io/tf2-chat-companion/commands.html
 
 A lightweight Windows companion app for Team Fortress 2 that reads your live game's chat, translates foreign-language messages into English and relays them into your party chat with the speaker's name — and lets you post translations and Morse code back into public, team or party chat with simple `/commands` typed right in TF2's chat box.
 
@@ -167,3 +173,26 @@ docs/
 - The Steam Community profile XML fallback for SteamID→name can be rate-limited (HTTP 429); the RCON `status` list is the primary source.
 - An `/encrypt` token fits one TF2 chat message (~56 bytes of plaintext); longer messages are split into several `ENC1.` tokens (one chat message each), each decryptable on its own.
 - Update checks call the GitHub releases API anonymously: they only find releases once the repository or its releases are public.
+
+
+## FAQ
+
+**What is TF2 Chat Companion?**
+TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It reads your game's chat, translates foreign-language messages into English, relays them into your party chat, and adds `/commands`, sticky modes, Morse code and shared-key encryption to TF2 chat.
+
+**How does TF2 Chat Companion work?**
+It tails TF2's `console.log` to see incoming public, team and party chat, translates foreign lines, and sends messages back through the game's client RCON (`say`, `say_team`, `say_party`). It does not inject a DLL, does not modify game files and is not an overlay.
+
+**Is TF2 Chat Companion safe to use?**
+Yes. It is an open-source single executable with no installer and no game modifications. Passwords and API keys are stored encrypted with Windows DPAPI and never logged.
+
+**Does TF2 Chat Companion need TF2 running?**
+TF2 must be running and loaded into a server for the RCON connection and console log to work. The app itself can be started before or after the game.
+
+**Does TF2 Chat Companion work on community servers?**
+Yes for reading chat and sending public or team chat. Party chat (`say_party`) is only delivered by TF2 when you are in a party on Valve servers, so on community servers use relay-to-public or relay-to-team.
+
+**Is TF2 Chat Companion free?**
+Yes, it is free. Download the latest `TF2ChatCompanion.exe` from the [releases page](https://github.com/Repurify/tf2-chat-companion/releases/latest).
+
+*Also searched as: TF2 chat translator, Team Fortress 2 chat translator, TF2 chat tool, TF2 chat utility, TF2 chat assistant, TF2 companion app.*
