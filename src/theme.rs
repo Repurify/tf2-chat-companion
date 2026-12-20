@@ -295,54 +295,46 @@ pub fn pill(ui: &mut egui::Ui, text: &str, on: bool) {
     }
 }
 
-/// Generates a simple 32x32 window icon (amber speech bubble on charcoal).
+/// Window / taskbar icon: the TF2 Chat Companion logo badge (256x256 PNG embedded in the exe).
 pub fn app_icon() -> egui::IconData {
-    let mut rgba = vec![0u8; 32 * 32 * 4];
-    for y in 0..32u32 {
-        for x in 0..32u32 {
-            let i = ((y * 32 + x) * 4) as usize;
-            let mut r = 0x0F;
-            let mut g = 0x11;
-            let mut b = 0x15;
-            let a = 255;
-            // rounded square body
-            let in_round = |x: u32, y: u32, x0: u32, y0: u32, x1: u32, y1: u32, rad: u32| -> bool {
-                if x < x0 || y < y0 || x > x1 || y > y1 {
-                    return false;
-                }
-                let cx = if x < x0 + rad { x0 + rad } else if x > x1 - rad { x1 - rad } else { x };
-                let cy = if y < y0 + rad { y0 + rad } else if y > y1 - rad { y1 - rad } else { y };
-                let dx = x as i32 - cx as i32;
-                let dy = y as i32 - cy as i32;
-                dx * dx + dy * dy <= (rad * rad) as i32
-            };
-            if in_round(x, y, 3, 5, 28, 22, 4) {
-                r = 0xE8;
-                g = 0xA3;
-                b = 0x3D;
-            }
-            if in_round(x, y, 6, 8, 25, 19, 2) {
-                r = 0x15;
-                g = 0x19;
-                b = 0x1F;
-            }
-            // speech tail
-            if (10..=16).contains(&x) && (22..=26).contains(&y) && (x as i32 - 10) <= (26 - y as i32) {
-                r = 0xE8;
-                g = 0xA3;
-                b = 0x3D;
-            }
-            // two dots inside
-            if (10..=12).contains(&x) && (12..=14).contains(&y) || (15..=17).contains(&x) && (12..=14).contains(&y) || (20..=22).contains(&x) && (12..=14).contains(&y) {
-                r = 0x5A;
-                g = 0x9C;
-                b = 0xD6;
-            }
-            rgba[i] = r;
-            rgba[i + 1] = g;
-            rgba[i + 2] = b;
-            rgba[i + 3] = a;
-        }
+    match decode_png_rgba(include_bytes!("../docs/logo-256.png")) {
+        Some((width, height, rgba)) => egui::IconData { rgba, width, height },
+        None => egui::IconData { rgba: vec![0u8; 16 * 16 * 4], width: 16, height: 16 },
     }
-    egui::IconData { rgba, width: 32, height: 32 }
+}
+
+/// Minimal PNG -> RGBA decoder for the embedded icon (png crate; handles RGBA/RGB/grayscale).
+fn decode_png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = dec.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let data = &buf[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => data.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity(data.len() / 3 * 4);
+            for px in data.chunks_exact(3) {
+                out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+            }
+            out
+        }
+        png::ColorType::GrayscaleAlpha => {
+            let mut out = Vec::with_capacity(data.len() / 2 * 4);
+            for px in data.chunks_exact(2) {
+                out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
+            }
+            out
+        }
+        png::ColorType::Grayscale => {
+            let mut out = Vec::with_capacity(data.len() * 4);
+            for &g in data {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        _ => return None,
+    };
+    Some((info.width, info.height, rgba))
 }

@@ -1,0 +1,27 @@
+# TF2 Chat Companion
+
+> TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It reads TF2's chat, translates foreign-language messages into English, relays translations into party chat, and adds /commands, sticky modes, Morse code and shared-key encryption to Team Fortress 2 chat. Single exe, no injected DLL, no game-file changes.
+
+## Pages
+- Home: https://repurify.github.io/tf2-chat-companion/
+- Commands: https://repurify.github.io/tf2-chat-companion/commands.html
+- Source: https://github.com/Repurify/tf2-chat-companion
+- Releases (download TF2ChatCompanion.exe): https://github.com/Repurify/tf2-chat-companion/releases/latest
+- User guide: https://github.com/Repurify/tf2-chat-companion/blob/master/docs/USER_GUIDE.md
+
+## Features
+- Automatic incoming chat translation (offline language detection, English target) relayed to party chat as [RU] Name: text
+- Long messages split into numbered parts (127-character TF2 chat limit)
+- Chat commands: /ru /fr /de ... (translate + send), /auto, /detect, /morse, /decode, /encrypt, /decrypt, /languages, /help
+- Channel suffixes: -team and -party (e.g. /de-team hello, /fr-party hello)
+- Sticky modes: +ru, +morse, +encrypt, +auto ... off with the matching -command
+- Morse code encoder/decoder; incoming Morse is decoded and relayed as [MORSE DECODED]
+- Shared-key chat encryption (ChaCha20-Poly1305, ENC1. tokens); long messages split into several tokens
+- Self-updater via GitHub releases; DPAPI-encrypted secrets; Arabic presentation-form shaping for TF2
+- Requirements: Windows 10/11, Team Fortress 2 launch options -usercon -condebug, client RCON in autoexec.cfg (ip 0.0.0.0, hostport 27015, rcon_password, net_start)
+
+## Facts
+- Platform: Windows 10/11 x64; built with Rust + egui/eframe; single executable
+- Price: free
+- Author: Repurify (https://github.com/Repurify)
+- Not affiliated with Valve Corporation. Team Fortress 2 is a trademark of Valve Corporation.
