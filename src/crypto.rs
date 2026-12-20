@@ -84,6 +84,21 @@ pub fn split_for_tokens(plaintext: &str, budget: usize) -> Vec<&str> {
             // One character is bigger than the budget allows: make progress anyway.
             end = rest.chars().next().map(|c| c.len_utf8()).unwrap_or(rest.len());
         }
+        // Prefer splitting after a whitespace char so words are not cut across two tokens
+        // (the whitespace stays in the left chunk so the chunks still concatenate to the input).
+        if end < rest.len() {
+            if let Some(ws) = rest[..end].rfind(char::is_whitespace) {
+                if ws > 0 {
+                    let wlen = rest[ws..].chars().next().map(|c| c.len_utf8()).unwrap_or(0);
+                    let cut = ws + wlen;
+                    if cut <= end {
+                        out.push(&rest[..cut]);
+                        rest = &rest[cut..];
+                        continue;
+                    }
+                }
+            }
+        }
         out.push(&rest[..end]);
         rest = &rest[end..];
     }
@@ -245,4 +260,24 @@ mod tests {
             .collect();
         assert_eq!(joined, uni);
     }
+    #[test]
+    fn long_encrypt_split_prefers_word_boundaries() {
+        let text = "vous pouvez également ajouter le facteur de langue à chiffrer";
+        let budget = 60;
+        let chunks = split_for_tokens(text, budget);
+        assert!(chunks.len() > 1, "{chunks:?}");
+        assert_eq!(chunks.concat(), text, "chunks must reconstruct the plaintext");
+        for c in &chunks {
+            assert!(token_len_for(c.len()) <= budget, "{c:?}");
+            assert!(!c.trim().is_empty(), "whitespace-only chunk: {c:?}");
+        }
+        // every word lands whole in one chunk (never cut across tokens)
+        for w in text.split_whitespace() {
+            assert!(
+                chunks.iter().any(|c| c.split_whitespace().any(|x| x == w)),
+                "word {w:?} broken across chunks: {chunks:?}"
+            );
+        }
+    }
+
 }

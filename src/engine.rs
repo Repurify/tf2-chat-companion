@@ -130,7 +130,7 @@ fn norm_name(s: &str) -> String {
             )
         })
         .map(|c| match c as u32 {
-            // fullwidth ASCII (e.g. "ｔｅｓｔ") -> ASCII
+            // fullwidth ASCII (e.g. "Player") -> ASCII
             0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
             0x3000 => ' ',
             _ => c,
@@ -2555,7 +2555,7 @@ mod tests {
     }
     #[test]
     fn norm_name_ignores_invisible_and_fullwidth_decoration() {
-        assert_eq!(norm_name("ｔｅｓｔ\u{200b}"), norm_name("test"));
+        assert_eq!(norm_name("Player\u{200b}"), norm_name("test"));
         assert_eq!(norm_name("  Player\u{2060}\u{200d}One "), norm_name("playerone"));
         assert_ne!(norm_name("test"), norm_name("test2"));
     }

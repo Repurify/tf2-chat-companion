@@ -96,6 +96,23 @@ fn install_fonts(ctx: &egui::Context) {
         proportional_extra.push("Malgun".to_string());
         mono_extra.push("Malgun".to_string());
     }
+    // Thai fallback: Leelawadee UI (Win10+), legacy Leelawadee (Win7/Vista name), or Tahoma
+    for (name, path) in [
+        ("LeelawadeeUI", "C:/Windows/Fonts/Leelawadee UI.ttf"),
+        ("LeelawadeeUI", "C:/Windows/Fonts/LeelawUI.ttf"),
+        ("Tahoma", "C:/Windows/Fonts/tahoma.ttf"),
+    ] {
+        if push_font(&mut fonts, name, path, 0) {
+            proportional_extra.push(name.to_string());
+            mono_extra.push(name.to_string());
+            break;
+        }
+    }
+    // Indic fallback: Nirmala UI (Hindi, Bengali, Tamil, Telugu, ...)
+    if push_font(&mut fonts, "Nirmala", "C:/Windows/Fonts/Nirmala.ttc", 0) {
+        proportional_extra.push("Nirmala".to_string());
+        mono_extra.push("Nirmala".to_string());
+    }
 
     let prop = fonts.families.entry(FontFamily::Proportional).or_default();
     for name in &proportional_extra {
