@@ -63,6 +63,21 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 
 8. **Reliability** — incremental `console.log` tailing with rotation/truncation detection, persistent last-processed position (no replay of old lines), duplicate suppression, translation cache, provider fallback chain, message/translation/send queues, grouped delivery with pause/resume/discard/retry, configurable rate limiting tuned to TF2's real chat throttle, disconnect handling (stops mid-group, resumes without duplicates), full history of complete messages and all segments.
 
+## Screenshots
+
+![TF2 Chat Companion app window — Translator feed, Commands, Encryption and Settings pages](docs/screenshot.png)
+
+![TF2 Chat Companion banner — TF2-style orange emblem with chat bubbles](docs/banner.png)
+
+## Requirements
+
+- **Windows 10 or Windows 11 (64-bit)**
+- **Team Fortress 2** (Steam), launched with the launch options `-usercon -condebug`
+- **Client RCON enabled in `tf/cfg/autoexec.cfg`** (`ip 0.0.0.0`, `hostport 27015`, `rcon_password "…"`, `net_start` — see below)
+- An internet connection for translation (the default Google free endpoint needs no key; DeepL / LibreTranslate are optional)
+
+No installer and no extra runtime are needed — it is a single executable (`TF2ChatCompanion.exe`, ~13 MB). It does not inject into the game, does not modify game files and is not an overlay.
+
 ## Setup (first time)
 
 ### 1. Steam launch options — add `-usercon -condebug`
@@ -120,11 +135,11 @@ Requirements: Windows 10/11, Rust stable (`cargo`), MSVC build tools.
 cargo build --release --bin tf2-chat-companion
 cargo test                        # unit tests
 cargo build --release --bin tf2ct
-target/release/tf2ct.exe e2e      # 31-check end-to-end suite (mock RCON, temp log, live translation)
+target/release/tf2ct.exe e2e      # 42-check end-to-end suite (mock RCON, temp log, live translation)
 target/release/tf2ct.exe replay "C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2\tf\console.log"
 ```
 
-Dependencies: `eframe`/`egui` 0.31 (UI), `serde`/`serde_json`, `chrono`, `ureq` (HTTP, rustls), `whatlang` (offline language detection), `unicode-segmentation`, `windows-sys` (DPAPI), `chacha20poly1305` + `sha2` + `base64` + `getrandom` (shared-key chat encryption).
+Dependencies: `eframe`/`egui` 0.31 (UI), `serde`/`serde_json`, `chrono`, `ureq` (HTTP, rustls), `whatlang` (offline language detection), `unicode-segmentation`, `png` (embedded window icon), `windows-sys` (DPAPI), `chacha20poly1305` + `sha2` + `base64` + `getrandom` (shared-key chat encryption).
 
 ## Project layout
 
@@ -138,6 +153,7 @@ src/
   chat.rs                 console.log line parser (public/team/dead/party-debug formats)
   commands.rs             slash command parser + reference text
   lang.rs                 language registry + offline detection + Cyrillic refinement
+  en_words.rs             English word-frequency list used by the detector
   translate.rs            providers (Google free endpoint, DeepL, LibreTranslate),
                           input-limit pre-splitting, persistent cache, fallback to Google
   morse.rs                International Morse encoder/decoder + detection
@@ -154,6 +170,9 @@ src/
 docs/
   RESEARCH.md             technical research: integration methods, limits, party chat path
   TEST_REPORT.md          what was tested, how, results, limitations
+  index.html / commands.html  GitHub Pages website (https://repurify.github.io/tf2-chat-companion/)
+  logo-1024.png … favicon.png  logo + banner + favicon assets
+  screenshot.png / banner.png  app screenshot + 1280x640 social preview
   USER_GUIDE.md           setup, commands, providers, troubleshooting
 ```
 
@@ -162,6 +181,8 @@ docs/
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — installation, RCON setup, commands, providers, troubleshooting
 - [docs/RESEARCH.md](docs/RESEARCH.md) — confirmed TF2 capabilities and limits, RCON, console log formats, party chat research, translation options
 - [docs/TEST_REPORT.md](docs/TEST_REPORT.md) — unit tests, end-to-end suite and live in-game test results
+- [Website](https://repurify.github.io/tf2-chat-companion/) · [Command reference](https://repurify.github.io/tf2-chat-companion/commands.html) · [Latest release](https://github.com/Repurify/tf2-chat-companion/releases/latest)
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md#10-troubleshooting) — troubleshooting section
 
 ## Known limitations
 
@@ -184,7 +205,7 @@ TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It reads
 It tails TF2's `console.log` to see incoming public, team and party chat, translates foreign lines, and sends messages back through the game's client RCON (`say`, `say_team`, `say_party`). It does not inject a DLL, does not modify game files and is not an overlay.
 
 **Is TF2 Chat Companion safe to use?**
-Yes. It is an open-source single executable with no installer and no game modifications. Passwords and API keys are stored encrypted with Windows DPAPI and never logged.
+Yes. It is a free single executable with publicly available source code with no installer and no game modifications. Passwords and API keys are stored encrypted with Windows DPAPI and never logged.
 
 **Does TF2 Chat Companion need TF2 running?**
 TF2 must be running and loaded into a server for the RCON connection and console log to work. The app itself can be started before or after the game.
@@ -195,4 +216,27 @@ Yes for reading chat and sending public or team chat. Party chat (`say_party`) i
 **Is TF2 Chat Companion free?**
 Yes, it is free. Download the latest `TF2ChatCompanion.exe` from the [releases page](https://github.com/Repurify/tf2-chat-companion/releases/latest).
 
-*Also searched as: TF2 chat translator, Team Fortress 2 chat translator, TF2 chat tool, TF2 chat utility, TF2 chat assistant, TF2 companion app.*
+## Troubleshooting
+
+Common problems and fixes are in the [troubleshooting section of the user guide](docs/USER_GUIDE.md#10-troubleshooting) — e.g. RCON not connecting, no console log, party chat not showing (it only works in a party on Valve servers), translation provider errors. The app's **Settings → About & updates** shows the live status dots and log path (`%APPDATA%\TF2ChatCompanion\app.log`).
+
+## Contributing
+
+Issues and pull requests are welcome on [GitHub](https://github.com/Repurify/tf2-chat-companion/issues).
+
+- Build: `cargo build --release --bin tf2-chat-companion`
+- Tests: `cargo test` (unit) and `target/release/tf2ct.exe e2e` (end-to-end: mock RCON, temp log, live translation)
+- Console tools: `tf2ct selftest`, `tf2ct e2e`, `tf2ct replay <console.log>`
+- Please keep changes free of personal data (usernames, SteamIDs, real chat lines) and do not modify game files.
+
+## Credits
+
+- Author and maintainer: [Repurify](https://github.com/Repurify)
+- Built with [Rust](https://www.rust-lang.org/) and [egui/eframe](https://github.com/emilk/egui)
+- Offline language detection: [whatlang](https://github.com/greyblake/whatlang-rs); English word-frequency list: google-10000-english; encryption: [RustCrypto](https://github.com/RustCrypto/AEADs) (ChaCha20-Poly1305)
+- Translation providers: Google Translate free web endpoint (default), DeepL, LibreTranslate
+- Team Fortress 2 is a trademark of Valve Corporation. This project is not affiliated with or endorsed by Valve.
+
+## License
+
+No license file has been added to this repository yet. Until one is added, the source is publicly viewable for reference only — open an issue if you need a license (e.g. MIT) for reuse.
