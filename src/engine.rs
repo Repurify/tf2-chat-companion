@@ -141,6 +141,39 @@ fn norm_name(s: &str) -> String {
         .to_string()
 }
 
+/// Compare two player names tolerating zero-width decoration and channel-spoof tags such as
+/// "(TEAM) Name" (some players decorate their in-game name with invisible chars + a fake
+/// channel tag, which then shows up inside console.log chat lines).
+fn same_player_name(a: &str, b: &str) -> bool {
+    fn strip_tags(s: &str) -> String {
+        let mut t = s.trim();
+        loop {
+            let mut changed = false;
+            for tag in [
+                "(team)",
+                "(party)",
+                "(dead)",
+                "(voice)",
+                "(spectator)",
+                "*dead*",
+                "*spec*",
+            ] {
+                if let Some(r) = t.strip_prefix(tag) {
+                    t = r.trim_start();
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        t.to_string()
+    }
+    let na = norm_name(a);
+    let nb = norm_name(b);
+    na == nb || strip_tags(&na) == strip_tags(&nb)
+}
+
 pub struct EngineHandle {
     pub tx: Sender<EngineMsg>,
     pub shared: Arc<Mutex<SharedState>>,
@@ -1499,7 +1532,7 @@ impl Engine {
         // afterwards follows renames of the same SteamID.
         if let Some(own_sid) = self.own_steam_id.clone() {
             if let Some((_, name)) = players.iter().find(|(sid, _)| *sid == own_sid) {
-                if norm_name(name) != norm_name(&self.own_name) && self.cfg.own_name.trim().is_empty() {
+                if !same_player_name(name, &self.own_name) && self.cfg.own_name.trim().is_empty() {
                     self.dbg(&format!("own name updated from status: {name}"));
                     self.own_name = name.clone();
                 }
@@ -1507,7 +1540,7 @@ impl Engine {
         } else if !self.own_name.is_empty() {
             if let Some((sid, _)) = players
                 .iter()
-                .find(|(_, name)| norm_name(name) == norm_name(&self.own_name))
+                .find(|(_, name)| same_player_name(name, &self.own_name))
             {
                 self.own_steam_id = Some(sid.clone());
                 self.dbg(&format!("learned own SteamID from status: {sid}"));
@@ -1539,7 +1572,7 @@ impl Engine {
         match name {
             Some(n) => {
                 if !self.own_name.is_empty()
-                    && norm_name(&n) == norm_name(&self.own_name)
+                    && same_player_name(&n, &self.own_name)
                     && self.own_steam_id.is_none()
                 {
                     self.own_steam_id = Some(steam_id.clone());
@@ -1602,7 +1635,7 @@ impl Engine {
                 break;
             }
         }
-        let is_own = (!self.own_name.is_empty() && norm_name(&m.player) == norm_name(&self.own_name))
+        let is_own = (!self.own_name.is_empty() && same_player_name(&m.player, &self.own_name))
             || (m.steam_id.is_some() && m.steam_id == self.own_steam_id);
         // An echo is OUR OWN text coming back from TF2: same fingerprint AND the local player
         // (or our own SteamID) as the sender. Identical text from somebody else is a real
@@ -2558,6 +2591,15 @@ mod tests {
         assert_eq!(norm_name("ｔｅｓｔ\u{200b}"), norm_name("test"));
         assert_eq!(norm_name("  Player\u{2060}\u{200d}One "), norm_name("playerone"));
         assert_ne!(norm_name("test"), norm_name("test2"));
+    }
+
+    #[test]
+    fn same_player_name_ignores_channel_spoof_tags() {
+        assert!(same_player_name("(TEAM) Player", "Player"));
+        assert!(same_player_name("(team) ｐｌａｙｅｒ\u{200b}", "player"));
+        assert!(same_player_name("*DEAD*(TEAM) Player", "player"));
+        assert!(same_player_name("Player", "Player"));
+        assert!(!same_player_name("Player2", "Player"));
     }
 
 }

@@ -149,22 +149,23 @@ pub fn strip_timestamp_prefix(s: &str) -> Option<&str> {
     Some(&s[i..])
 }
 
+/// Zero-width / bidi / BOM character used to decorate some player names.
+fn is_invisible_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{00AD}'
+            | '\u{180E}'
+    )
+}
+
 /// Removes zero-width / bidi / BOM characters (decorated player names and junk chat lines
 /// contain them; a message of only these characters is empty).
 fn strip_zero_width(s: &str) -> String {
-    s.chars()
-        .filter(|c| {
-            !matches!(
-                *c,
-                '\u{200B}'..='\u{200F}'
-                    | '\u{202A}'..='\u{202E}'
-                    | '\u{2060}'..='\u{206F}'
-                    | '\u{FEFF}'
-                    | '\u{00AD}'
-                    | '\u{180E}'
-            )
-        })
-        .collect()
+    s.chars().filter(|c| !is_invisible_char(*c)).collect()
 }
 
 /// Parses one console.log line. Returns `None` for anything that is not a text chat message.
@@ -187,6 +188,9 @@ pub fn parse_chat_line(line: &str) -> Option<ChatMessage> {
         if guard > 8 {
             return None;
         }
+        // Decorated names can leave invisible characters around/before channel tags
+        // (e.g. "<zwsp>(TEAM) <zwsp>Name :  /ru test"); skip them before matching tags.
+        rest = rest.trim_start_matches(|c: char| is_invisible_char(c) || c == ' ');
         let lower = rest.to_ascii_lowercase();
         if let Some(r) = rest.strip_prefix("*DEAD*") {
             dead = true;
@@ -386,5 +390,18 @@ mod tests {
         let rest = strip_timestamp_prefix(l).unwrap();
         assert!(rest.starts_with('#'), "{rest:?}");
         assert!(rest.contains("[U:1:123456]"));
+    }
+
+    #[test]
+    fn decorated_team_lines_with_invisible_prefix_parse_as_team() {
+        let m = parse_chat_line(
+            "12/20/2026 - 16:05:36: \u{200b}\u{2060}(TEAM) \u{200b}Player\u{200b} :  \u{200b}/ru test\u{200b}",
+        )
+        .unwrap();
+        assert_eq!(m.channel, Channel::Team);
+        assert_eq!(m.text, "/ru test");
+        let m = parse_chat_line("(TEAM) Player :  plain").unwrap();
+        assert_eq!(m.channel, Channel::Team);
+        assert_eq!(m.player, "Player");
     }
 }
