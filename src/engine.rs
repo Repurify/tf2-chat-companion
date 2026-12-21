@@ -1679,7 +1679,7 @@ impl Engine {
                     | Command::Encrypt { .. }
                     | Command::EncryptLang { .. }
                     | Command::Decrypt { .. }
-                    | Command::Languages
+                    | Command::Languages { .. }
                     | Command::Help => {
                         self.dbg(&format!("chat command from own player in {} chat: {}", m.channel.as_str(), trimmed));
                         self.on_user_input(trimmed);
@@ -2313,15 +2313,20 @@ impl Engine {
                     }
                 }
             }
-            Command::Languages => {
+            Command::Languages { channel } => {
                 let list: Vec<String> = lang::LANGUAGES.iter().map(|l| format!("{} {}", l.code, l.name)).collect();
                 self.set_notice(format!("Languages: {}", list.join(", ")), false);
-                // Also post the compact code list to chat so `/languages` visibly answers in game.
+                // Also post the compact code list to chat so `/languages` visibly answers - in
+                // party chat by default (private); -team / -public suffixes override.
                 let codes: Vec<&str> = lang::LANGUAGES.iter().map(|l| l.code).collect();
                 // 40 two-letter codes joined by spaces = 119 chars; the segment budget is
                 // 127 minus the safety margin (4) = 123, so the list fits one TF2 chat line.
                 let text = codes.join(" ");
-                self.send_plain_message(&text);
+                let ch = channel
+                    .as_deref()
+                    .and_then(Channel::from_str)
+                    .unwrap_or(Channel::Party);
+                self.send_plain_message(&text, ch);
             }
             Command::Help => self.set_notice(commands::help_text(), false),
             Command::Unknown { name } => {
@@ -2334,16 +2339,16 @@ impl Engine {
                 if self.apply_sticky(&text) {
                     return;
                 }
-                self.send_plain_message(&text);
+                let ch = self.cfg.out_channel();
+                self.send_plain_message(&text, ch);
             }
         }
     }
 
-    /// Sends `text` as typed (no translation) to the configured outgoing channel.
-    fn send_plain_message(&mut self, text: &str) {
+    /// Sends `text` as typed (no translation) to `ch`.
+    fn send_plain_message(&mut self, text: &str, ch: Channel) {
         let text = text.to_string();
         let id = self.alloc_id();
-        let ch = self.cfg.out_channel();
         let plan = segment::plan("", &text, &self.outgoing_segments());
         let entry = HistoryEntry {
             id,

@@ -100,7 +100,7 @@ pub enum Command {
     /// `/decrypt ENC1.…` - decrypt an ENC1 token and post `[DEC] <text>` to party chat
     /// (the `-team` / `-public` suffixes override the channel).
     Decrypt { text: String, channel: Option<String> },
-    Languages,
+    Languages { channel: Option<String> },
     Help,
     Unknown { name: String },
     /// Plain text without a leading slash - sent as-is to the configured outgoing channel.
@@ -141,7 +141,7 @@ pub fn parse(input: &str) -> Command {
         "detect" if channel.is_none() => Command::Detect { text },
         "decode" if channel.is_none() => Command::Decode { text },
         "decrypt" => Command::Decrypt { text, channel },
-        "languages" | "langs" if channel.is_none() => Command::Languages,
+        "languages" | "langs" => Command::Languages { channel },
         "help" | "?" if channel.is_none() => Command::Help,
         other => {
             // `/encrypt-ru`, `/encrypt-fr-team`, ...: translate to the language, then encrypt.
@@ -186,7 +186,7 @@ pub fn help_text() -> String {
          /encrypt-<code> <m> Translate to that language first, then encrypt and send the token\n\
                              (e.g. /encrypt-ru <msg>, /encrypt-fr-team <msg>)\n\
          /decrypt <ENC1...>  Decrypt an ENC1 token and post the text to party chat as [DEC] text\n\
-         /languages          List available languages\n\
+         /languages          List available language codes (party chat; /languages-team, /languages-public)\n\
          /help               Show this reference\n\
          Sticky mode: type +ru (or +ru-team / +ru-party, +morse, +morse-team, +encrypt, +auto,\n\
          any /<code>) once, then every message you type is sent that way until you type -ru\n\
@@ -272,7 +272,10 @@ mod tests {
         assert_eq!(parse("/detect hola amigo"), Command::Detect { text: "hola amigo".into() });
         assert_eq!(parse("/morse HELLO"), Command::Morse { text: "HELLO".into(), channel: None });
         assert_eq!(parse("/decode .... ."), Command::Decode { text: ".... .".into() });
-        assert_eq!(parse("/languages"), Command::Languages);
+        assert_eq!(parse("/languages"), Command::Languages { channel: None });
+        assert_eq!(parse("/languages-party"), Command::Languages { channel: Some("party".into()) });
+        assert_eq!(parse("/langs-team"), Command::Languages { channel: Some("team".into()) });
+        assert_eq!(parse("/languages-public"), Command::Languages { channel: Some("public".into()) });
         assert_eq!(parse("/help"), Command::Help);
         assert_eq!(parse("  /help  "), Command::Help);
     }
