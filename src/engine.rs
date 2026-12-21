@@ -2316,6 +2316,12 @@ impl Engine {
             Command::Languages => {
                 let list: Vec<String> = lang::LANGUAGES.iter().map(|l| format!("{} {}", l.code, l.name)).collect();
                 self.set_notice(format!("Languages: {}", list.join(", ")), false);
+                // Also post the compact code list to chat so `/languages` visibly answers in game.
+                let codes: Vec<&str> = lang::LANGUAGES.iter().map(|l| l.code).collect();
+                // 40 two-letter codes joined by spaces = 119 chars; the segment budget is
+                // 127 minus the safety margin (4) = 123, so the list fits one TF2 chat line.
+                let text = codes.join(" ");
+                self.send_plain_message(&text);
             }
             Command::Help => self.set_notice(commands::help_text(), false),
             Command::Unknown { name } => {
@@ -2328,32 +2334,38 @@ impl Engine {
                 if self.apply_sticky(&text) {
                     return;
                 }
-                let id = self.alloc_id();
-                let ch = self.cfg.out_channel();
-                let plan = segment::plan("", &text, &self.outgoing_segments());
-                let entry = HistoryEntry {
-                    id,
-                    ts: history::now_ts(),
-                    direction: "out".into(),
-                    player: "You".into(),
-                    channel: ch.as_str().into(),
-                    original: text.clone(),
-                    translated: None,
-                    src_lang: None,
-                    tgt_lang: String::new(),
-                    status: "queued".into(),
-                    provider: Some("none".into()),
-                    segments: plan.segments.clone(),
-                    relay_channel: Some(ch.as_str().into()),
-                    detail: Some("Sent as typed (no slash command)".into()),
-                    confidence: None,
-                };
-                self.upsert(entry);
-                self.enqueue_placeholder(id, ch, "You".into(), preview_of(&text, 60));
-                self.attach_segments(id, ch, plan.segments, preview_of(&text, 60));
-                self.set_notice(format!("→ {}: {}", ch.label(), preview_of(&text, 80)), false);
+                self.send_plain_message(&text);
             }
         }
+    }
+
+    /// Sends `text` as typed (no translation) to the configured outgoing channel.
+    fn send_plain_message(&mut self, text: &str) {
+        let text = text.to_string();
+        let id = self.alloc_id();
+        let ch = self.cfg.out_channel();
+        let plan = segment::plan("", &text, &self.outgoing_segments());
+        let entry = HistoryEntry {
+            id,
+            ts: history::now_ts(),
+            direction: "out".into(),
+            player: "You".into(),
+            channel: ch.as_str().into(),
+            original: text.clone(),
+            translated: None,
+            src_lang: None,
+            tgt_lang: String::new(),
+            status: "queued".into(),
+            provider: Some("none".into()),
+            segments: plan.segments.clone(),
+            relay_channel: Some(ch.as_str().into()),
+            detail: Some("Sent as typed (no slash command)".into()),
+            confidence: None,
+        };
+        self.upsert(entry);
+        self.enqueue_placeholder(id, ch, "You".into(), preview_of(&text, 60));
+        self.attach_segments(id, ch, plan.segments, preview_of(&text, 60));
+        self.set_notice(format!("→ {}: {}", ch.label(), preview_of(&text, 80)), false);
     }
 
     // ---- sticky mode -------------------------------------------------------------------
