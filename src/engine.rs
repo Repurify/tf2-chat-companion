@@ -2555,7 +2555,7 @@ mod tests {
     }
     #[test]
     fn norm_name_ignores_invisible_and_fullwidth_decoration() {
-        assert_eq!(norm_name("Player\u{200b}"), norm_name("test"));
+        assert_eq!(norm_name("ｔｅｓｔ\u{200b}"), norm_name("test"));
         assert_eq!(norm_name("  Player\u{2060}\u{200d}One "), norm_name("playerone"));
         assert_ne!(norm_name("test"), norm_name("test2"));
     }
