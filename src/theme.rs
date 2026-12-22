@@ -33,7 +33,7 @@ pub const TEAM_BLUE: Color32 = Color32::from_rgb(0x6C, 0x9C, 0xE0);
 pub const TEAM_GREEN: Color32 = Color32::from_rgb(0x62, 0xC3, 0x7E);
 
 pub fn install(ctx: &egui::Context) {
-    install_fonts(ctx);
+    install_fonts(ctx, extra_bits());
     let mut style = (*ctx.style()).clone();
     style.visuals = visuals();
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
@@ -51,6 +51,68 @@ pub fn install(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Fonts. Base UI fonts are always loaded; the big CJK / Hangul / Thai / Indic fallback fonts
+// are loaded on demand the first time a character that needs them is shown (Windows ships
+// them as 5-20 MB TTC/TTF files, and keeping all of them resident cost ~50 MB for nothing on
+// a Latin/Cyrillic-only chat).
+// ---------------------------------------------------------------------------------------------
+
+const B_CJK: u8 = 1;
+const B_HANGUL: u8 = 2;
+const B_THAI: u8 = 4;
+const B_INDIC: u8 = 8;
+
+fn needed_bits(text: &str) -> u8 {
+    let mut bits = 0u8;
+    for c in text.chars() {
+        let cp = c as u32;
+        if cp < 0x0900 {
+            continue;
+        }
+        if (0x2E80..=0x30FF).contains(&cp)
+            || (0x3400..=0x4DBF).contains(&cp)
+            || (0x4E00..=0x9FFF).contains(&cp)
+            || (0xF900..=0xFAFF).contains(&cp)
+            || (0xFF00..=0xFFEF).contains(&cp)
+            || (0x20000..=0x2FA1F).contains(&cp)
+        {
+            bits |= B_CJK;
+        } else if (0x1100..=0x11FF).contains(&cp) || (0x3130..=0x318F).contains(&cp) || (0xAC00..=0xD7AF).contains(&cp) {
+            bits |= B_HANGUL;
+        } else if (0x0E00..=0x0E7F).contains(&cp) {
+            bits |= B_THAI;
+        } else if (0x0900..=0x0DFF).contains(&cp) || (0x0F00..=0x0FFF).contains(&cp) {
+            bits |= B_INDIC;
+        }
+    }
+    bits
+}
+
+static EXTRA_FONTS: std::sync::OnceLock<std::sync::Mutex<u8>> = std::sync::OnceLock::new();
+
+fn extra_bits() -> u8 {
+    *EXTRA_FONTS.get_or_init(|| std::sync::Mutex::new(0)).lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Loads (once) the big fallback font(s) needed to display `text`. Call it with UI text each
+/// frame; for Latin/Cyrillic/Greek text it returns immediately.
+pub fn ensure_fonts(ctx: &egui::Context, text: &str) {
+    let want = needed_bits(text);
+    if want == 0 {
+        return;
+    }
+    let m = EXTRA_FONTS.get_or_init(|| std::sync::Mutex::new(0));
+    let mut cur = m.lock().unwrap_or_else(|p| p.into_inner());
+    if want & !*cur == 0 {
+        return;
+    }
+    *cur |= want;
+    let bits = *cur;
+    drop(cur);
+    install_fonts(ctx, bits);
+}
+
 fn load_font(path: &str, index: u32) -> Option<Arc<FontData>> {
     let bytes = std::fs::read(path).ok()?;
     let mut data = FontData::from_owned(bytes);
@@ -58,7 +120,7 @@ fn load_font(path: &str, index: u32) -> Option<Arc<FontData>> {
     Some(Arc::new(data))
 }
 
-fn install_fonts(ctx: &egui::Context) {
+fn install_fonts(ctx: &egui::Context, bits: u8) {
     let mut fonts = FontDefinitions::default();
     let mut proportional_extra: Vec<String> = Vec::new();
     let mut mono_extra: Vec<String> = Vec::new();
@@ -83,35 +145,44 @@ fn install_fonts(ctx: &egui::Context) {
     if push_font(&mut fonts, "Consolas", "C:/Windows/Fonts/consola.ttf", 0) {
         fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "Consolas".to_string());
     }
-    // CJK fallbacks: Microsoft YaHei (zh), MS Gothic (ja), Malgun Gothic (ko)
-    if push_font(&mut fonts, "YaHei", "C:/Windows/Fonts/msyh.ttc", 0) {
-        proportional_extra.push("YaHei".to_string());
-        mono_extra.push("YaHei".to_string());
-    }
-    if push_font(&mut fonts, "Gothic", "C:/Windows/Fonts/msgothic.ttc", 0) {
-        proportional_extra.push("Gothic".to_string());
-        mono_extra.push("Gothic".to_string());
-    }
-    if push_font(&mut fonts, "Malgun", "C:/Windows/Fonts/malgun.ttf", 0) {
-        proportional_extra.push("Malgun".to_string());
-        mono_extra.push("Malgun".to_string());
-    }
-    // Thai fallback: Leelawadee UI (Win10+), legacy Leelawadee (Win7/Vista name), or Tahoma
-    for (name, path) in [
-        ("LeelawadeeUI", "C:/Windows/Fonts/Leelawadee UI.ttf"),
-        ("LeelawadeeUI", "C:/Windows/Fonts/LeelawUI.ttf"),
-        ("Tahoma", "C:/Windows/Fonts/tahoma.ttf"),
-    ] {
-        if push_font(&mut fonts, name, path, 0) {
-            proportional_extra.push(name.to_string());
-            mono_extra.push(name.to_string());
-            break;
+    if bits & B_CJK != 0 {
+        // CJK fallbacks: Microsoft YaHei (zh), MS Gothic (ja)
+        if push_font(&mut fonts, "YaHei", "C:/Windows/Fonts/msyh.ttc", 0) {
+            proportional_extra.push("YaHei".to_string());
+            mono_extra.push("YaHei".to_string());
+        }
+        if push_font(&mut fonts, "Gothic", "C:/Windows/Fonts/msgothic.ttc", 0) {
+            proportional_extra.push("Gothic".to_string());
+            mono_extra.push("Gothic".to_string());
         }
     }
-    // Indic fallback: Nirmala UI (Hindi, Bengali, Tamil, Telugu, ...)
-    if push_font(&mut fonts, "Nirmala", "C:/Windows/Fonts/Nirmala.ttc", 0) {
-        proportional_extra.push("Nirmala".to_string());
-        mono_extra.push("Nirmala".to_string());
+    if bits & B_HANGUL != 0 {
+        // Korean fallback: Malgun Gothic
+        if push_font(&mut fonts, "Malgun", "C:/Windows/Fonts/malgun.ttf", 0) {
+            proportional_extra.push("Malgun".to_string());
+            mono_extra.push("Malgun".to_string());
+        }
+    }
+    if bits & B_THAI != 0 {
+        // Thai fallback: Leelawadee UI (Win10+), legacy Leelawadee (Win7/Vista name), or Tahoma
+        for (name, path) in [
+            ("LeelawadeeUI", "C:/Windows/Fonts/Leelawadee UI.ttf"),
+            ("LeelawadeeUI", "C:/Windows/Fonts/LeelawUI.ttf"),
+            ("Tahoma", "C:/Windows/Fonts/tahoma.ttf"),
+        ] {
+            if push_font(&mut fonts, name, path, 0) {
+                proportional_extra.push(name.to_string());
+                mono_extra.push(name.to_string());
+                break;
+            }
+        }
+    }
+    if bits & B_INDIC != 0 {
+        // Indic fallback: Nirmala UI (Hindi, Bengali, Tamil, Telugu, ...)
+        if push_font(&mut fonts, "Nirmala", "C:/Windows/Fonts/Nirmala.ttc", 0) {
+            proportional_extra.push("Nirmala".to_string());
+            mono_extra.push("Nirmala".to_string());
+        }
     }
 
     let prop = fonts.families.entry(FontFamily::Proportional).or_default();
@@ -354,4 +425,21 @@ fn decode_png_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         _ => return None,
     };
     Some((info.width, info.height, rgba))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn needed_bits_detects_scripts() {
+        assert_eq!(needed_bits("hello привет 123"), 0);
+        assert_eq!(needed_bits("你好"), B_CJK);
+        assert_eq!(needed_bits("ｔｅｓｔ"), B_CJK);
+        assert_eq!(needed_bits("こんにちは"), B_CJK);
+        assert_eq!(needed_bits("안녕하세요"), B_HANGUL);
+        assert_eq!(needed_bits("สวัสดี"), B_THAI);
+        assert_eq!(needed_bits("नमस्ते"), B_INDIC);
+        assert_eq!(needed_bits("hi 你好 สวัสดี"), B_CJK | B_THAI);
+    }
 }

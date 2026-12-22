@@ -372,6 +372,15 @@ impl App {
             Err(_) => SharedState::default(),
         };
 
+        // Load CJK / Hangul / Thai / Indic fallback fonts only when something shown needs them.
+        crate::theme::ensure_fonts(ctx, &shared.notice);
+        for e in &self.history {
+            crate::theme::ensure_fonts(ctx, &e.original);
+            if let Some(t) = &e.translated {
+                crate::theme::ensure_fonts(ctx, t);
+            }
+        }
+
         // ---- top bar ----
         egui::TopBottomPanel::top("top")
             .frame(Frame::new().fill(panel_fill).inner_margin(egui::Margin::symmetric(12, 8)))
