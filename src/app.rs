@@ -927,7 +927,7 @@ impl App {
                 }
                 _ => {}
             }
-            label_row(ui, "Target language", |ui| {
+            label_row(ui, "Translate into", |ui| {
                 let cur = format!("{} ({})", lang::language_name(&self.draft.target_lang), self.draft.target_lang);
                 egui::ComboBox::from_id_salt("target_lang")
                     .width(220.0)
@@ -937,6 +937,10 @@ impl App {
                             ui.selectable_value(&mut self.draft.target_lang, l.code.to_string(), format!("{} ({})", l.name, l.code));
                         }
                     });
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(LABEL_W + 8.0);
+                ui.label(faint("Your language. Messages in every other language (English included) are translated into this one; lines already in it are skipped."));
             });
             label_row(ui, "Incoming chat", |ui| {
                 ui.checkbox(&mut self.draft.translate_public, "Public");

@@ -79,7 +79,7 @@ Press **Apply** (top-right, appears when something changed) to save. The top bar
   (default 1.2 s gap, plus ≥1.35 s after your own chat line).
 
 Configurable in **Settings → Translation**:
-- **Provider** (see §7), **Target language** (used for incoming translations and `/auto`).
+- **Provider** (see §7), **Translate into** (your language, used for incoming translations and `/auto` - messages in every other language, English included, are translated into it; lines already in it are skipped).
 - **Incoming chat**: Public / Team / Party checkboxes + *Translate automatically*.
 - **Relay to**: Off / Party chat / Team chat / Public chat.
 - **Morse**: *Decode incoming Morse*, *Relay decoded Morse*.
