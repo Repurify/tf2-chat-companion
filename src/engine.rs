@@ -1780,8 +1780,13 @@ impl Engine {
             let fixed = layout::en_to_ru(&m.text);
             if layout::has_cyrillic(&fixed) {
                 if let Some(d) = lang::detect(&fixed) {
-                    translate_text = fixed;
-                    det_opt = Some(d);
+                    // Only trust the recovered Cyrillic when the detector is actually sure:
+                    // Latin keyboard mash ("lmaoo", "v", "fccccc") also maps to Cyrillic letters
+                    // ("дьфщщ", "м", "ассссс") and would otherwise be "translated" as junk.
+                    if d.reliable && d.confidence >= 0.65 {
+                        translate_text = fixed;
+                        det_opt = Some(d);
+                    }
                 }
             }
         }
