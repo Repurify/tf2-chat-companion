@@ -1776,7 +1776,11 @@ impl Engine {
         // to Cyrillic and detect that instead.
         let mut translate_text = m.text.clone();
         let mut det_opt = lang::detect(&m.text);
-        if det_opt.is_none() && !layout::has_cyrillic(&m.text) && layout::has_ascii_letters(&m.text) {
+        if det_opt.is_none()
+            && !layout::has_cyrillic(&m.text)
+            && layout::has_ascii_letters(&m.text)
+            && layout::looks_like_layout_typed_ru(&m.text)
+        {
             let fixed = layout::en_to_ru(&m.text);
             if layout::has_cyrillic(&fixed) {
                 if let Some(d) = lang::detect(&fixed) {

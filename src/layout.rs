@@ -114,6 +114,26 @@ pub fn cyrillic_words_look_like_en_layout(text: &str) -> bool {
         && dict_hits >= 1
 }
 
+
+/// True when `text` could be Russian typed with the English layout: it is Latin only and has
+/// almost no vowels, because Russian vowels sit on the QWERTY keys f/t/b/j/e/s/'/./z (only
+/// "у" -> "e" lands on a vowel). Real English words and English typos ("sereous", "edgbeu")
+/// are full of vowels and are never treated as layout-typed Russian.
+pub fn looks_like_layout_typed_ru(text: &str) -> bool {
+    let mut letters = 0usize;
+    let mut vowels = 0usize;
+    for c in text.chars() {
+        if !c.is_ascii_alphabetic() {
+            continue;
+        }
+        letters += 1;
+        if matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y') {
+            vowels += 1;
+        }
+    }
+    letters >= 4 && vowels * 5 <= letters
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +149,17 @@ mod tests {
     fn en_to_ru_maps_the_keys_back() {
         assert_eq!(en_to_ru("ghbdtn vbh"), "привет мир");
         assert_eq!(en_to_ru("hello"), "руддщ");
+    }
+
+    #[test]
+    fn layout_typed_russian_vs_english_typos() {
+        assert!(looks_like_layout_typed_ru("ghbdtn vbh"));
+        assert!(looks_like_layout_typed_ru("pfdbcm"));
+        assert!(!looks_like_layout_typed_ru("sereous"));
+        assert!(!looks_like_layout_typed_ru("edgbeu"));
+        assert!(!looks_like_layout_typed_ru("lmaoo"));
+        assert!(!looks_like_layout_typed_ru("uvpuigp"));
+        assert!(!looks_like_layout_typed_ru("v"));
     }
 
     #[test]
