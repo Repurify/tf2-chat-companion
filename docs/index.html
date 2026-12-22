@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TF2 Chat Companion — Team Fortress 2 Chat Translator &amp; Party Chat Companion App</title>
-<meta name="description" content="TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It translates foreign-language TF2 chat into English, relays translations to party chat as [RU] Player: text, and adds /commands, sticky modes, Morse code and shared-key chat encryption. Single exe, no injected DLL, no game file changes.">
+<meta name="description" content="TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It translates foreign-language TF2 chat into your language (English by default, any of 40 supported), relays translations to party chat as [RU] Player: text, and adds /commands, sticky modes, Morse code and shared-key chat encryption. Single exe, no injected DLL, no game file changes.">
 <meta name="keywords" content="TF2 Chat Companion, TF2 chat translator, Team Fortress 2 chat translator, TF2 chat tool, TF2 companion app, TF2 chat commands, TF2 party chat, TF2 morse code, TF2 chat encryption">
 <link rel="canonical" href="https://repurify.github.io/tf2-chat-companion/">
 <link rel="icon" type="image/png" href="favicon.png">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TF2 Chat Companion">
 <meta property="og:title" content="TF2 Chat Companion — Team Fortress 2 Chat Translator &amp; Party Chat Companion">
-<meta property="og:description" content="Translates foreign TF2 chat into English, relays it to party chat, and adds /commands, sticky modes, Morse and shared-key encryption to Team Fortress 2. Free Windows app, single exe.">
+<meta property="og:description" content="Translates foreign TF2 chat into your language (English by default), relays it to party chat, and adds /commands, sticky modes, Morse and shared-key encryption to Team Fortress 2. Free Windows app, single exe.">
 <meta property="og:url" content="https://repurify.github.io/tf2-chat-companion/">
 <meta property="og:image" content="https://repurify.github.io/tf2-chat-companion/banner.png">
 <meta property="og:image:width" content="1280">
@@ -30,10 +30,10 @@
       "alternateName": ["TF2 Chat Translator", "Team Fortress 2 Chat Companion"],
       "operatingSystem": "Windows 10, Windows 11",
       "applicationCategory": "UtilitiesApplication",
-      "softwareVersion": "1.9.1",
+      "softwareVersion": "1.9.16",
       "url": "https://repurify.github.io/tf2-chat-companion/",
       "image": "https://repurify.github.io/tf2-chat-companion/logo-256.png",
-      "description": "Free Windows companion app for Team Fortress 2 that translates foreign-language TF2 chat into English, relays it to party chat, and adds slash commands, sticky modes, Morse code and shared-key chat encryption. Single exe, no injected DLL, no game file changes.",
+      "description": "Free Windows companion app for Team Fortress 2 that translates foreign-language TF2 chat into your language (English by default, any of 40 supported), relays it to party chat, and adds slash commands, sticky modes, Morse code and shared-key chat encryption. Single exe, no injected DLL, no game file changes.",
       "downloadUrl": "https://github.com/Repurify/tf2-chat-companion/releases/latest",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "author": { "@type": "Person", "name": "Repurify", "url": "https://github.com/Repurify" }
@@ -56,7 +56,12 @@
         {
           "@type": "Question",
           "name": "What is TF2 Chat Companion?",
-          "acceptedAnswer": { "@type": "Answer", "text": "TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It reads your game's chat, translates foreign-language messages into English, relays them into your party chat, and adds /commands, sticky modes, Morse code and shared-key encryption to TF2 chat." }
+          "acceptedAnswer": { "@type": "Answer", "text": "TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It reads your game's chat, translates foreign-language messages into your language (English by default, any of 40 supported), relays them into your party chat, and adds /commands, sticky modes, Morse code and shared-key encryption to TF2 chat." }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I use TF2 Chat Companion if I don't speak English?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. Settings -> Translation -> Translate into sets your own language (40 languages, e.g. French). Messages in every other language, English included, are translated into yours and relayed with their source tag ([EN], [RU], ...); lines already in your language are skipped." }
         },
         {
           "@type": "Question",
@@ -131,7 +136,7 @@
   <div>
     <h1>TF2 Chat Companion</h1>
     <p class="tagline">A Team Fortress 2 chat translator and chat companion app for Windows.</p>
-    <p class="sub">Translates foreign-language TF2 chat into English, relays it to your party chat, and adds <code>/commands</code>, sticky modes, Morse code and shared-key encryption — in one small exe. No injected DLL, no game-file changes, no overlay.</p>
+    <p class="sub">Translates foreign-language TF2 chat into your language (English by default, any of 40), relays it to your party chat, and adds <code>/commands</code>, sticky modes, Morse code and shared-key encryption — in one small exe. No injected DLL, no game-file changes, no overlay.</p>
     <div class="cta">
       <a class="btn" href="https://github.com/Repurify/tf2-chat-companion/releases/latest">Download the latest release</a>
       <a class="btn ghost" href="https://github.com/Repurify/tf2-chat-companion">Source on GitHub</a>
@@ -143,11 +148,11 @@
 <img class="banner" src="banner.png" alt="TF2 Chat Companion banner — TF2-style circular emblem with chat bubbles, tagline and feature highlights" width="1280" height="640">
 
 <h2>What is TF2 Chat Companion?</h2>
-<p>TF2 Chat Companion is a free Windows companion app for <strong>Team Fortress 2</strong> (TF2). It watches your game's chat, detects what language each message is written in, translates foreign-language chat into English and relays the translation into your party chat as <code>[RU] PlayerName: Hello, how are you?</code>. You can also send your own translated messages, Morse code and encrypted messages into public, team or party chat with simple <code>/commands</code> typed right in TF2's chat box — or into the app's feed box.</p>
+<p>TF2 Chat Companion is a free Windows companion app for <strong>Team Fortress 2</strong> (TF2). It watches your game's chat, detects what language each message is written in, translates foreign-language chat into your language (English by default — pick any of 40 in Settings → Translation → Translate into) and relays the translation into your party chat as <code>[RU] PlayerName: Hello, how are you?</code>. You can also send your own translated messages, Morse code and encrypted messages into public, team or party chat with simple <code>/commands</code> typed right in TF2's chat box — or into the app's feed box.</p>
 
 <h2>Features</h2>
 <div class="cards">
-  <div class="card"><h3>Automatic chat translation</h3><p>Incoming public, team and party chat is language-detected offline and foreign messages are translated into English and relayed to party chat with the speaker's name.</p></div>
+  <div class="card"><h3>Automatic chat translation</h3><p>Incoming public, team and party chat is language-detected offline and foreign messages are translated into <strong>your language</strong> (Settings → Translate into: English by default, any of 40 languages) and relayed to party chat with the speaker's name.</p></div>
   <div class="card"><h3>Long messages</h3><p>Messages longer than one TF2 chat line (127 chars) are split into numbered parts, sentence-first, and delivered in order.</p></div>
   <div class="card"><h3>Chat commands</h3><p><code>/ru</code>, <code>/fr</code>, <code>/de</code> … translate your message into any language and send it to public, team or party chat. <code>/auto</code>, <code>/detect</code>, <code>/help</code> included.</p></div>
   <div class="card"><h3>Sticky modes</h3><p><code>+ru</code>, <code>+morse</code>, <code>+encrypt</code>, <code>+auto</code> — every message you type is sent that way until you type the matching <code>-</code> command.</p></div>
@@ -176,7 +181,8 @@ net_start</code></pre>
 <p>Then type the same password in <strong>Settings → Team Fortress 2 · Client RCON</strong> and press <em>Test</em> → <em>Apply</em>.</p>
 
 <h2>Frequently asked questions</h2>
-<details open><summary>What is TF2 Chat Companion?</summary><p>TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It reads your game's chat, translates foreign-language messages into English, relays them into your party chat, and adds /commands, sticky modes, Morse code and shared-key encryption to TF2 chat.</p></details>
+<details open><summary>What is TF2 Chat Companion?</summary><p>TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It reads your game's chat, translates foreign-language messages into your language (English by default — any of 40 supported), relays them into your party chat, and adds /commands, sticky modes, Morse code and shared-key encryption to TF2 chat.</p></details>
+<details><summary>Can I translate into a language other than English?</summary><p>Yes. In <strong>Settings → Translation → Translate into</strong> pick your language (French, German, Spanish, Russian, Arabic, … 40 languages). Every message in any other language — English included — is translated into yours and relayed with its source tag (<code>[EN]</code>, <code>[RU]</code>, …); lines already in your language are skipped. <code>/auto</code> uses the same setting.</p></details>
 <details><summary>How does TF2 Chat Companion work?</summary><p>It tails TF2's console.log to see incoming public, team and party chat, translates foreign lines, and sends messages back through the game's client RCON (say, say_team and say_party). It does not inject a DLL, does not modify game files and is not an overlay.</p></details>
 <details><summary>Is TF2 Chat Companion safe to use?</summary><p>Yes. It is a free single executable with publicly available source code with no installer and no game modifications. Passwords and API keys are stored encrypted with Windows DPAPI and never logged.</p></details>
 <details><summary>Does TF2 Chat Companion need TF2 running?</summary><p>TF2 must be running and loaded into a server for the RCON connection and console log to work. The app itself can be started before or after the game.</p></details>

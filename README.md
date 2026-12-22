@@ -16,11 +16,13 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 
 ## What it does
 
-1. **Automatic incoming translation** — every chat line is language-detected offline (whatlang + Cyrillic refinement). Foreign-language messages (public, team or party) are translated into your target language (English by default) and relayed to your party chat (configurable) as:
+1. **Automatic incoming translation** — every chat line is language-detected offline (whatlang + Cyrillic refinement). Messages in other languages (public, team or party) are translated into **your language** and relayed to your party chat (configurable) as:
 
    `[RU] Player123: Hello, how are you?`
 
-   English and short undetermined slang (`gg`, `ok`, `lol`) are skipped — never translated, never relayed. Usernames are never translated. The app's own output is never re-processed (fingerprint echo suppression + source classification), so no translation loops.
+   **Choose your language** in *Settings → Translation → Translate into* — English (`en`) by default, any of the 40 supported languages works: a French speaker picks French (`fr`) and every other language (Russian, English, German, …) is translated into French and relayed with its own tag (`[RU]`, `[EN]`, …), while French lines are skipped. The setting also drives `/auto` and the other auto-translating commands.
+
+   Lines already in your language and short undetermined slang (`gg`, `ok`, `lol`) are skipped — never translated, never relayed. Usernames are never translated. The app's own output is never re-processed (fingerprint echo suppression + source classification), so no translation loops.
 
 2. **Long messages** — the complete message is translated first, then split into numbered parts, sentence-first, then word boundaries, then grapheme boundaries (CJK), always counting prefix + `(i/n)` + UTF-8 bytes against TF2's 127-character chat limit:
 
@@ -201,7 +203,10 @@ docs/
 ## FAQ
 
 **What is TF2 Chat Companion?**
-TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It reads your game's chat, translates foreign-language messages into English, relays them into your party chat, and adds `/commands`, sticky modes, Morse code and shared-key encryption to TF2 chat.
+TF2 Chat Companion is a free Windows companion app for Team Fortress 2. It reads your game's chat, translates foreign-language messages into your language (English by default — pick any of 40 in Settings → Translate into), relays them into your party chat, and adds `/commands`, sticky modes, Morse code and shared-key encryption to TF2 chat.
+
+**Can I use it if I don't speak English?**
+Yes. Settings → Translation → **Translate into** sets your own language (e.g. French, German, Spanish, Russian, Arabic, … 40 languages). Every message in any other language — English included — is translated into yours and tagged with its source language (`[EN]`, `[RU]`, …); lines already in your language are skipped. Per-user setting, saved in `config.json`.
 
 **How does TF2 Chat Companion work?**
 It tails TF2's `console.log` to see incoming public, team and party chat, translates foreign lines, and sends messages back through the game's client RCON (`say`, `say_team`, `say_party`). It does not inject a DLL, does not modify game files and is not an overlay.

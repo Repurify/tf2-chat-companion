@@ -65,7 +65,7 @@
   <tr><td><code>/&lt;code&gt; &lt;message&gt;</code></td><td>Translate <code>&lt;message&gt;</code> into that language and send it to public chat. Example: <code>/ru hello, how are you</code> sends the Russian translation. Codes: <code>/ru /fr /de /es /it /pt /nl /pl /sv /tr /uk /cs /ro /el /ar /he /hi /ja /ko /zh /vi /th /id /fi /hu /bg /da /no …</code> (<code>/languages</code> lists them all).</td></tr>
   <tr><td><code>/&lt;code&gt;-team &lt;msg&gt;</code></td><td>Same, but the translation goes to team chat. Example: <code>/de-team hello</code>.</td></tr>
   <tr><td><code>/&lt;code&gt;-party &lt;msg&gt;</code></td><td>Same, but send the translation to party chat. Example: <code>/fr-party hello</code>.</td></tr>
-  <tr><td><code>/auto &lt;message&gt;</code></td><td>Detect the source language automatically and translate into the configured target language (English by default).</td></tr>
+  <tr><td><code>/auto &lt;message&gt;</code></td><td>Detect the source language automatically and translate into your language (Settings → Translate into; English by default, any of 40).</td></tr>
   <tr><td><code>/detect &lt;message&gt;</code></td><td>Show the detected language — nothing is sent.</td></tr>
   <tr><td><code>/languages</code></td><td>List all available language codes. The compact code list is also posted to <strong>party chat</strong> as one message (use <code>/languages-team</code> or <code>/languages-public</code> to override).</td></tr>
 </table>
@@ -98,7 +98,7 @@
   <tr><td><code>+&lt;code&gt;</code> / <code>+&lt;code&gt;-team</code> / <code>+&lt;code&gt;-party</code></td><td>Every plain message you type is translated into that language and sent there. Example: <code>+de</code>. Turn off with <code>-de</code>.</td></tr>
   <tr><td><code>+morse</code> / <code>+morse-team</code> / <code>+morse-party</code></td><td>Every plain message is sent as Morse code. Off: <code>-morse</code>.</td></tr>
   <tr><td><code>+encrypt</code> / <code>+encrypt-team</code> / <code>+encrypt-party</code></td><td>Every plain message is encrypted and sent as an <code>ENC1.</code> token. Off: <code>-encrypt</code>.</td></tr>
-  <tr><td><code>+auto</code></td><td>Every plain message is auto-detected and translated to the target language. Off: <code>-auto</code>.</td></tr>
+  <tr><td><code>+auto</code></td><td>Every plain message is auto-detected and translated to your language (Settings → Translate into). Off: <code>-auto</code>.</td></tr>
 </table>
 <p>Slash commands still work while a sticky mode is active. Plain text without a leading <code>/</code> is sent as typed to the configured outgoing channel (or through the active sticky mode).</p>
 
