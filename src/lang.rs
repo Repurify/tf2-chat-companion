@@ -287,7 +287,7 @@ const EN_WORDS: &[&str] = &[
     "his", "not", "no", "yes", "do", "does", "did", "dont", "don't", "didnt", "didn't", "cant",
     "can't", "wont", "won't", "just", "like", "get", "got", "go", "going", "know", "think", "good",
     "bad", "nice", "thx", "ty", "hi", "hey", "sup", "bro", "bruh", "dude", "man", "guys", "lol",
-    "lmao", "rofl", "idk", "idc", "ngl", "tbh", "fr", "rn", "bc", "cuz", "coz", "cause", "u", "ur",
+    "lmao", "rofl", "idk", "idc", "ngl", "tbh", "fr", "rn", "bc", "cuz", "coz", "cause", "af", "u", "ur",
     "youre", "you're", "im", "i'm", "ive", "i've", "thats", "that's", "whats", "what's", "hows",
     "how's", "tuff", "tough", "dip", "killa", "killer", "kill", "kills", "killed", "game", "play",
     "playing", "pub", "match", "team", "enemy", "heavy", "medic", "scout", "demo", "sniper", "spy",
@@ -317,7 +317,7 @@ const FOREIGN_EXTRA: &[(&str, &str)] = &[
     ("de", "der die das den dem des ein eine einen einem einer eines und oder aber denn weil dass wenn als wie wo wer was warum wann ich du er sie es wir ihr mein dein sein unser euer mich dich sich uns euch mir dir ihm ihnen ist bin bist sind seid war waren hatte hatten habe hast hat haben habt wird werden wurde wurden gewesen kann kannst können konnen muss musst müssen mussen will willst wollen soll sollst sollen darf darfst dürfen nicht kein keine keinen keinem keiner mit nach bei seit von vom zu zum zur aus auf für fur über uber unter vor hinter neben zwischen durch gegen ohne um bis am im an"),
     ("nl", "de het een van en in is dat op te zijn met voor niet aan er om ook als bij maar uit die over dan nog naar heeft worden kan wordt wat ik je jij hij zij wij jullie ze zich wel geen hoe wie waar waarom wanneer moet moeten mag maggen wil willen kom komt komen ga gaat gaan was waren ben bent"),
     ("sv", "och att det som en ett på pa är ar av för for med till den har de inte om men var jag sig från fran vi så sa kan man när nar år ar säger sager hon hans honom mot skulle sin finns bland vad vill spela kommer också ocksa mycket någon nagon du han vi ni en ett för till"),
-    ("da", "og i at det en den til er som på pa de med han af for ikke der var mig sig men et har om vi min havde ham hun nu over da fra du ud sin dem os op man hans hvor eller hvad skal selv her alle vil blev kunne ind når naar være vaere dog noget ville jo deres efter ned skulle denne end dette mit også ogsa under have dig anden hende mine alt meget sit sine vor mod disse hvis din nogle hos blive mange ad bliver hendes været vaeret jer"),
+    ("da", "og i at det en den til er som på pa de med han for ikke der var mig sig men et har om vi min havde ham hun nu over da fra du ud sin dem os op man hans hvor eller hvad skal selv her alle vil blev kunne ind når naar være vaere dog noget ville jo deres efter ned skulle denne end dette mit også ogsa under have dig anden hende mine alt meget sit sine vor mod disse hvis din nogle hos blive mange ad bliver hendes været vaeret jer"),
     ("pl", "nie jest się sie jak co tak to ten ta tego tej tym ale już juz tylko jeszcze może moze mam masz mamy chcesz chce chcę chcemy grac grać gramy gdzie kiedy ktoś ktos nic wszystko bardzo dobrze źle zle dlaczego bo czy lub albo oraz ale przez dla bez pod nad przy"),
     ("tr", "bir ve bu da de ne ama çok cok daha sonra şimdi simdi gibi için icin var yok evet hayır hayir değil degil ben sen biz siz onlar mi mı mu mü nasıl nasil neden nerede kim kimse hepsi hiç hic"),
 ];
@@ -467,7 +467,7 @@ const HINTS: &[(&str, &[&str])] = &[
     ("pl", &["cześć", "czesc", "dzień", "dzien", "dobry", "dziękuję", "dziekuje", "jak", "się", "sie", "nie", "jest", "jestem", "chcesz", "grać", "grac", "gramy", "bardzo", "dobrze", "dlaczego", "gdzie", "czy", "ale", "też", "tez", "witam", "siema", "ktoś", "ktos", "to", "ten", "ta", "tego", "tak", "co", "kto", "kiedy", "są", "sa", "być", "byc", "mam", "masz", "mamy", "chcę", "chce", "możesz", "mozesz", "źle", "zle", "już", "juz", "tylko", "jeszcze", "lub", "albo", "gracz", "gracze", "kurde"]),
     ("tr", &["merhaba", "selam", "teşekkürler", "tesekkurler", "nasıl", "nasil", "naber", "için", "icin", "bir", "var", "yok", "evet", "neden", "nerede", "oynamak", "gelmek", "kimse", "ve", "ama", "çok", "cok", "az", "ben", "sen", "biz", "siz", "onlar", "bu", "şu", "su", "ne", "hayır", "hayir", "değil", "degil", "mi", "mı", "mu", "mü", "gibi", "daha", "sonra", "şimdi", "simdi", "gel", "gelin", "takım", "takim", "arkadaş", "arkadas", "abi", "kanka"]),
     ("sv", &["hej", "tack", "hur", "mår", "mar", "jag", "är", "inte", "med", "och", "vad", "vill", "spela", "kommer", "också", "ocksa", "mycket", "någon", "nagon", "du", "han", "hon", "vi", "ni", "det", "den", "ett", "en", "för", "till", "på", "av", "som", "men", "eller", "vem", "var", "när", "nar", "kan", "ska", "går", "gar", "kom", "spelar", "här", "har", "där", "dar", "nu", "då", "da", "lite", "ingen"]),
-    ("da", &["hej", "tak", "hvordan", "hvad", "ikke", "med", "og", "vil", "spille", "kommer", "også", "ogsaa", "meget", "nogen", "jeg", "du", "han", "hun", "vi", "de", "det", "en", "et", "er", "til", "på", "pa", "af", "som", "men", "eller", "hvem", "hvor", "hvornår", "hvornaar", "kan", "skal", "går", "gar", "spiller", "her", "der", "nu", "så", "sa", "lidt"]),
+    ("da", &["hej", "tak", "hvordan", "hvad", "ikke", "med", "og", "vil", "spille", "kommer", "også", "ogsaa", "meget", "nogen", "jeg", "du", "han", "hun", "vi", "de", "det", "en", "et", "er", "til", "på", "pa", "som", "men", "eller", "hvem", "hvor", "hvornår", "hvornaar", "kan", "skal", "går", "gar", "spiller", "her", "der", "nu", "så", "sa", "lidt"]),
     ("id", &["halo", "terima", "kasih", "apa", "kabar", "bagaimana", "tidak", "saya", "kamu", "mau", "main", "ikut", "nggak", "gak", "seseorang"]),
     ("cs", &["ahoj", "děkuji", "dekuji", "jak", "máš", "mas", "nej", "ano", "prosím", "prosim", "hrát", "hrat", "jdeme", "moc", "dobrý", "dobry", "někdo", "nekdo", "to", "je", "jsem", "jsi", "jsou", "neni", "není", "se", "si", "na", "do", "ve", "ze", "za", "pro", "ale", "nebo", "co", "kdo", "kde", "kdy", "proc", "proč", "ne", "mám", "mam", "chci", "chceš", "chces", "hrajeme", "hraj", "velmi", "tady", "tam"]),
     ("ro", &["salut", "mulțumesc", "multumesc", "faci", "cum", "ești", "esti", "nu", "vrei", "juca", "bine", "foarte", "cineva", "este", "sunt", "mai", "da", "cu", "în", "in", "pe", "la", "ce", "unde", "când", "cand", "mult", "putin", "aici", "acolo", "acum", "vreau", "poate", "joc", "jucam"]),
@@ -617,6 +617,17 @@ pub fn mixed_foreign(text: &str, target: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn english_slang_af_is_not_danish() {
+        for t in ["he's skeetless af", "skeetless af", "af", "cool af"] {
+            let d = detect(t);
+            assert!(d.is_none() || d.as_ref().unwrap().code == "en", "{t} -> {:?}", d.map(|d| (d.code, d.confidence)));
+        }
+        // real Danish still detected (other words remain in the hint list)
+        let d = detect("jeg kan ikke lide det").unwrap();
+        assert_eq!(d.code, "da");
+    }
 
     #[test]
     fn mixed_foreign_finds_foreign_script_part() {
