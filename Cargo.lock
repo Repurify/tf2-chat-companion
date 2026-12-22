@@ -2494,7 +2494,7 @@ dependencies = [
 
 [[package]]
 name = "tf2-chat-companion"
-version = "1.9.14"
+version = "1.9.15"
 dependencies = [
  "base64",
  "chacha20poly1305",

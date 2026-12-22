@@ -120,6 +120,11 @@ pub fn cyrillic_words_look_like_en_layout(text: &str) -> bool {
 /// "у" -> "e" lands on a vowel). Real English words and English typos ("sereous", "edgbeu")
 /// are full of vowels and are never treated as layout-typed Russian.
 pub fn looks_like_layout_typed_ru(text: &str) -> bool {
+    // Non-ASCII Latin letters (ä, ö, ü, å, ñ, ...) mark a real European language
+    // ("sämst" = Swedish "worst"), not Russian typed on QWERTY.
+    if !text.is_ascii() {
+        return false;
+    }
     let mut letters = 0usize;
     let mut vowels = 0usize;
     for c in text.chars() {
@@ -159,6 +164,9 @@ mod tests {
         assert!(!looks_like_layout_typed_ru("edgbeu"));
         assert!(!looks_like_layout_typed_ru("lmaoo"));
         assert!(!looks_like_layout_typed_ru("uvpuigp"));
+        assert!(!looks_like_layout_typed_ru("sämst"));
+        assert!(!looks_like_layout_typed_ru("sämst!"));
+        assert!(!looks_like_layout_typed_ru("blåbär"));
         assert!(!looks_like_layout_typed_ru("v"));
     }
 

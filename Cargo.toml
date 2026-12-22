@@ -1,6 +1,6 @@
 [package]
 name = "tf2-chat-companion"
-version = "1.9.14"
+version = "1.9.15"
 edition = "2021"
 description = "TF2 Chat Companion - real-time chat translation, party relay, slash commands, sticky modes, Morse and shared-key encryption for a running Team Fortress 2 client"
 
