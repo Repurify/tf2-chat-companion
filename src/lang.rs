@@ -421,6 +421,11 @@ fn en_set() -> &'static HashSet<&'static str> {
 
 /// True when `word` (lowercase) is a common English word or chat slang, allowing simple
 /// inflections (s/es/ed/d/ing/ly/er/ers/est) and a doubled final consonant.
+/// Public check: is `word` a common English word (frequency list + chat slang)?
+pub fn english_word(word: &str) -> bool {
+    en_word(&word.to_ascii_lowercase())
+}
+
 fn en_word(word: &str) -> bool {
     if word.is_empty() {
         return false;
@@ -533,8 +538,95 @@ fn cyrillic_refine(text: &str, whatlang_code: &str) -> Option<(&'static str, f32
     None
 }
 
+
+/// A message that mixes the target language with another script ("hello my friend как дела")
+/// is detected as the majority language (English) and would be dropped as "already your
+/// language". Returns the likely code of the foreign-script part (None when there is none) so
+/// the caller can still translate the whole line and tag it with the foreign language.
+pub fn mixed_foreign(text: &str, target: &str) -> Option<String> {
+    // Only Latin-script targets are handled: the foreign part must be in another script.
+    let latin_target = matches!(
+        target,
+        "en" | "fr" | "de" | "es" | "it" | "pt" | "nl" | "sv" | "da" | "no" | "pl" | "tr" | "cs"
+            | "ro" | "hu" | "fi" | "id" | "ms" | "vi" | "ca" | "hr" | "sk" | "lt" | "lv" | "et"
+            | "tl"
+    );
+    if !latin_target {
+        return None;
+    }
+    // Relay lines ("[RU] Vlad: good morning") are already translations; the Cyrillic name
+    // inside the tag/prefix must not make them look like mixed-language chat again.
+    let scan = if text.trim_start().starts_with('[') {
+        text.find(':').map(|i| &text[i + 1..]).unwrap_or(text)
+    } else {
+        text
+    };
+    let mut cyr = 0usize;
+    let mut arab = 0usize;
+    let mut thai = 0usize;
+    let mut cjk = 0usize;
+    let mut hangul = 0usize;
+    let mut kana = 0usize;
+    let mut greek = 0usize;
+    let mut hebrew = 0usize;
+    let mut devan = 0usize;
+    for c in scan.chars() {
+        if !c.is_alphabetic() || c.is_ascii_alphabetic() {
+            continue;
+        }
+        let cp = c as u32;
+        if (0x0400..=0x04FF).contains(&cp) {
+            cyr += 1;
+        } else if (0x0600..=0x06FF).contains(&cp) || (0x0750..=0x077F).contains(&cp) {
+            arab += 1;
+        } else if (0x0E00..=0x0E7F).contains(&cp) {
+            thai += 1;
+        } else if (0x4E00..=0x9FFF).contains(&cp) {
+            cjk += 1;
+        } else if (0xAC00..=0xD7AF).contains(&cp) {
+            hangul += 1;
+        } else if (0x3040..=0x30FF).contains(&cp) {
+            kana += 1;
+        } else if (0x0370..=0x03FF).contains(&cp) {
+            greek += 1;
+        } else if (0x0590..=0x05FF).contains(&cp) {
+            hebrew += 1;
+        } else if (0x0900..=0x097F).contains(&cp) {
+            devan += 1;
+        }
+    }
+    let cands: [(&str, usize); 9] = [
+        ("ru", cyr),
+        ("ar", arab),
+        ("th", thai),
+        ("zh", cjk),
+        ("ko", hangul),
+        ("ja", kana),
+        ("el", greek),
+        ("he", hebrew),
+        ("hi", devan),
+    ];
+    let mut best: Option<(&str, usize)> = None;
+    for (code, n) in cands {
+        if n >= 2 && best.map_or(true, |(_, bn)| n > bn) {
+            best = Some((code, n));
+        }
+    }
+    best.map(|(code, _)| code.to_string())
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn mixed_foreign_finds_foreign_script_part() {
+        assert_eq!(mixed_foreign("hello my friend как дела", "en").as_deref(), Some("ru"));
+        assert_eq!(mixed_foreign("привет how are you", "en").as_deref(), Some("ru"));
+        assert_eq!(mixed_foreign("hello my friend", "en"), None);
+        assert_eq!(mixed_foreign("hello my friend привет", "ru"), None);
+        assert_eq!(mixed_foreign("ok こんにちは friend", "en").as_deref(), Some("ja"));
+        assert_eq!(mixed_foreign("[RU] Влад: good morning", "en"), None);
+    }
     use super::*;
 
     #[test]

@@ -12,6 +12,7 @@ pub mod en_words;
 pub mod engine;
 pub mod history;
 pub mod lang;
+pub mod layout;
 pub mod monitor;
 pub mod morse;
 pub mod rcon;

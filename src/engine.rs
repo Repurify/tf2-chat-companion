@@ -23,6 +23,7 @@ use crate::config::{self, AppConfig};
 use crate::crypto;
 use crate::history::{self, HistoryEntry, HistoryStore};
 use crate::lang;
+use crate::layout;
 use crate::monitor::{self, MonitorEvent, MonitorStatus};
 use crate::morse;
 use crate::rcon::{RconClient, RconEvent};
@@ -193,7 +194,7 @@ struct TranslateJob {
 }
 
 enum JobKind {
-    Incoming { player: String, #[allow(dead_code)] channel: Channel, lang_code: String },
+    Incoming { player: String, #[allow(dead_code)] channel: Channel, lang_code: String, mixed: bool },
     Outgoing { lang: String },
     /// `/encrypt-<lang> ...`: translate first, then encrypt the translation and send the token.
     EncryptAfterTranslate { channel: Option<String> },
@@ -289,7 +290,24 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
                         Err(_) => break,
                     }
                 };
-                let mut result = svc.translate(&job.cfg, &job.text, &job.src, &job.tgt);
+                // English typed with the Russian keyboard layout active ("ME STEAM CRUSHED
+                // ЬН ЕЕУФЬ КСРГЫРУВ" = "MY STEAM"): a translator only returns nonsense for it.
+                // Map the keys back to QWERTY instead and use the recovered English directly.
+                let en_layout = layout::cyrillic_words_look_like_en_layout(&job.text);
+                let mut result = if en_layout {
+                    let fixed = layout::ru_to_en(&job.text);
+                    let tgt_norm = lang::normalize_code(&job.tgt);
+                    if tgt_norm == "en" || job.tgt.is_empty() {
+                        Ok(TranslateResult { text: fixed, provider: "layout".into(), detected_src: Some("ru".into()) })
+                    } else {
+                        svc.translate(&job.cfg, &fixed, "en", &job.tgt).map(|mut r| {
+                            r.provider = format!("{}+layout", r.provider);
+                            r
+                        })
+                    }
+                } else {
+                    svc.translate(&job.cfg, &job.text, &job.src, &job.tgt)
+                };
                 // Google's auto-detect sometimes claims a short foreign word is already English
                 // ("oui" -> detected "en", returned unchanged). When the "translation" is just
                 // the original text back and our offline detector is confident it is another
@@ -307,6 +325,21 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+                // Still unchanged: the text is not real words for the translator. A very common
+                // case is English typed with the Russian keyboard layout active ("ЬМ ЕЕУФЬ"
+                // instead of "MY STEAM"); mapping the keys back to QWERTY recovers the English.
+                if let Ok(r) = &result {
+                    let unchanged = r.text.trim().eq_ignore_ascii_case(job.text.trim());
+                    if unchanged && layout::has_cyrillic(&job.text) {
+                        let fixed = layout::ru_to_en(&job.text);
+                        if fixed != job.text && layout::looks_like_english(&fixed) {
+                            let mut r2 = r.clone();
+                            r2.text = fixed;
+                            r2.provider = format!("{}+layout", r2.provider);
+                            result = Ok(r2);
                         }
                     }
                 }
@@ -1737,13 +1770,41 @@ impl Engine {
             }
         }
 
-        let Some(det) = lang::detect(&m.text) else {
+        let target = lang::normalize_code(&self.cfg.target_lang);
+        // Text typed with the Russian layout active while meaning English ("ghbdtn vbh" =
+        // "привет мир"): whatlang cannot detect Latin gibberish at all, so map the keys back
+        // to Cyrillic and detect that instead.
+        let mut translate_text = m.text.clone();
+        let mut det_opt = lang::detect(&m.text);
+        if det_opt.is_none() && !layout::has_cyrillic(&m.text) && layout::has_ascii_letters(&m.text) {
+            let fixed = layout::en_to_ru(&m.text);
+            if layout::has_cyrillic(&fixed) {
+                if let Some(d) = lang::detect(&fixed) {
+                    translate_text = fixed;
+                    det_opt = Some(d);
+                }
+            }
+        }
+        let Some(mut det) = det_opt else {
             return;
         };
-        let target = lang::normalize_code(&self.cfg.target_lang);
+        // Mixed-language line ("hello my friend как дела"): the detector picks the majority
+        // script (English), which would make it "already your language". Keep it and let the
+        // translator handle the whole line; the foreign-script part gives the relay tag.
+        let mut mixed = false;
         if det.code == target {
-            self.counters.english_skipped += 1;
-            return;
+            match lang::mixed_foreign(&translate_text, &target) {
+                Some(foreign) if foreign != target => {
+                    det.code = foreign;
+                    det.confidence = det.confidence.max(0.6);
+                    det.reliable = true;
+                    mixed = true;
+                }
+                _ => {
+                    self.counters.english_skipped += 1;
+                    return;
+                }
+            }
         }
         if !self.cfg.language_allowed(&det.code) {
             return;
@@ -1773,14 +1834,19 @@ impl Engine {
         self.upsert(entry);
         self.pending_jobs.insert(
             id,
-            JobKind::Incoming { player: m.player.clone(), channel: m.channel, lang_code: det.code.clone() },
+            JobKind::Incoming {
+                player: m.player.clone(),
+                channel: m.channel,
+                lang_code: det.code.clone(),
+                mixed,
+            },
         );
         if self.cfg.relay_enabled {
             if let Some(relay) = self.cfg.relay_channel() {
                 self.enqueue_placeholder(id, relay, m.player.clone(), preview_of(&m.text, 60));
             }
         }
-        self.send_job(id, &m.text, "auto", &target);
+        self.send_job(id, &translate_text, "auto", &target);
         self.dbg(&format!("translating {} message from {} ({})", m.channel.as_str(), m.player, det.code));
     }
 
@@ -1908,7 +1974,7 @@ impl Engine {
             return;
         };
         match (kind, result) {
-            (JobKind::Incoming { player, lang_code, .. }, Ok(res)) => {
+            (JobKind::Incoming { player, lang_code, mixed, .. }, Ok(res)) => {
                 let mut e = entry.clone();
                 e.translated = Some(res.text.clone());
                 e.provider = Some(res.provider.clone());
@@ -1917,7 +1983,7 @@ impl Engine {
                 if let Some(det) = &res.detected_src {
                     let d = lang::normalize_code(det);
                     if !d.is_empty() && d != "auto" {
-                        if d == target_code {
+                        if d == target_code && !mixed {
                             // The translator itself says the text was already in the target
                             // language: drop it instead of relaying "en -> en" to party chat
                             // with a foreign tag. This applies whatever the offline detector
@@ -2494,7 +2560,7 @@ impl Engine {
             self.upsert(e);
             self.pending_jobs.insert(
                 id,
-                JobKind::Incoming { player: entry.player.clone(), channel: ch, lang_code: src },
+                JobKind::Incoming { player: entry.player.clone(), channel: ch, lang_code: src, mixed: false },
             );
             if self.cfg.relay_enabled {
                 if let Some(relay) = self.cfg.relay_channel() {
