@@ -1784,10 +1784,11 @@ impl Engine {
             let fixed = layout::en_to_ru(&m.text);
             if layout::has_cyrillic(&fixed) {
                 if let Some(d) = lang::detect(&fixed) {
-                    // Only trust the recovered Cyrillic when the detector is actually sure:
-                    // Latin keyboard mash ("lmaoo", "v", "fccccc") also maps to Cyrillic letters
-                    // ("дьфщщ", "м", "ассссс") and would otherwise be "translated" as junk.
-                    if d.reliable && d.confidence >= 0.65 {
+                    // Only trust the recovered Cyrillic when the detector is actually sure and
+                    // the words are plausible Russian: Latin keyboard mash ("lmaoo", "scunt")
+                    // also maps to Cyrillic letters ("дьфщщ", "ысгте") and would otherwise be
+                    // "translated" as junk.
+                    if d.reliable && d.confidence >= 0.65 && layout::looks_like_russian_text(&fixed) {
                         translate_text = fixed;
                         det_opt = Some(d);
                     }

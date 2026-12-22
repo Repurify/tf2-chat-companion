@@ -139,6 +139,30 @@ pub fn looks_like_layout_typed_ru(text: &str) -> bool {
     letters >= 4 && vowels * 5 <= letters
 }
 
+
+/// Plausibility check for Cyrillic recovered from wrong-layout Latin. Every word needs at
+/// least one Russian vowel and no word may start with ы/ь/ъ (those essentially never start a
+/// Russian word). Keyboard mash maps to consonant soup or "words" like "ысгте" ("scunt")
+/// that fail this, while real Russian ("привет мир", "тут") passes.
+pub fn looks_like_russian_text(text: &str) -> bool {
+    let mut words = 0usize;
+    for w in text.split(|c: char| !c.is_alphabetic()) {
+        if w.is_empty() {
+            continue;
+        }
+        words += 1;
+        let first = w.chars().next().unwrap_or(' ');
+        if matches!(first, 'ы' | 'ь' | 'ъ' | 'Ы' | 'Ь' | 'Ъ') {
+            return false;
+        }
+        let has_vowel = w.chars().any(|c| matches!(c.to_lowercase().next().unwrap_or(c), 'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я'));
+        if !has_vowel {
+            return false;
+        }
+    }
+    words > 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +178,18 @@ mod tests {
     fn en_to_ru_maps_the_keys_back() {
         assert_eq!(en_to_ru("ghbdtn vbh"), "привет мир");
         assert_eq!(en_to_ru("hello"), "руддщ");
+    }
+
+    #[test]
+    fn recovered_cyrillic_word_plausibility() {
+        assert!(looks_like_russian_text("привет мир"));
+        assert!(looks_like_russian_text("тут"));
+        assert!(looks_like_russian_text("как дела"));
+        assert!(!looks_like_russian_text("ысгте"));
+        assert!(!looks_like_russian_text("ыукущгы"));
+        assert!(!looks_like_russian_text("дьфщщ"));
+        assert!(!looks_like_russian_text("гмзшгп"));
+        assert!(!looks_like_russian_text("пп цз"));
     }
 
     #[test]
