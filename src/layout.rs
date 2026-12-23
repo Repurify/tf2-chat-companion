@@ -151,11 +151,16 @@ pub fn looks_like_russian_text(text: &str) -> bool {
             continue;
         }
         words += 1;
-        let first = w.chars().next().unwrap_or(' ');
-        if matches!(first, 'ы' | 'ь' | 'ъ' | 'Ы' | 'Ь' | 'Ъ') {
+        let lower = w.to_lowercase();
+        // One-letter Russian prepositions/conjunctions have no vowel: а, в, и, к, о, с, у, я.
+        if lower.chars().count() == 1 && matches!(lower.as_str(), "а" | "в" | "и" | "к" | "о" | "с" | "у" | "я") {
+            continue;
+        }
+        let first = lower.chars().next().unwrap_or(' ');
+        if matches!(first, 'ы' | 'ь' | 'ъ') {
             return false;
         }
-        let has_vowel = w.chars().any(|c| matches!(c.to_lowercase().next().unwrap_or(c), 'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я'));
+        let has_vowel = lower.chars().any(|c| matches!(c, 'а' | 'е' | 'ё' | 'и' | 'о' | 'у' | 'ы' | 'э' | 'ю' | 'я'));
         if !has_vowel {
             return false;
         }
@@ -190,6 +195,13 @@ mod tests {
         assert!(!looks_like_russian_text("дьфщщ"));
         assert!(!looks_like_russian_text("гмзшгп"));
         assert!(!looks_like_russian_text("пп цз"));
+        // one-letter prepositions are real Russian, not layout junk
+        assert!(looks_like_russian_text("они злые к неграм"));
+        assert!(looks_like_russian_text("к в с"));
+        assert!(looks_like_russian_text("у меня есть"));
+        // English typed with the Russian layout is not Russian text
+        assert!(!looks_like_russian_text("ьн ееуфь ксргырув"));
+        assert!(!looks_like_russian_text("рщц"));
     }
 
     #[test]

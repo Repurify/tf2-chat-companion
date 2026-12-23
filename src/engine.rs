@@ -335,7 +335,10 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
                 // instead of "MY STEAM"); mapping the keys back to QWERTY recovers the English.
                 if let Ok(r) = &result {
                     let unchanged = r.text.trim().eq_ignore_ascii_case(job.text.trim());
-                    if unchanged && layout::has_cyrillic(&job.text) {
+                    // Only recover when the Cyrillic is NOT real Russian words: a real Russian
+                    // message the provider refused to translate (e.g. filtered profanity)
+                    // stays unchanged and must never be turned into "JYB PKST//" gibberish.
+                    if unchanged && layout::has_cyrillic(&job.text) && !layout::looks_like_russian_text(&job.text) {
                         let fixed = layout::ru_to_en(&job.text);
                         if fixed != job.text && layout::looks_like_english(&fixed) {
                             let mut r2 = r.clone();
