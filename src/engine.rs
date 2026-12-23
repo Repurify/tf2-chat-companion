@@ -222,6 +222,8 @@ struct Group {
     /// True while the translation is still running; the placeholder keeps the arrival order
     /// in the queue and is skipped by the sender until its segments are attached.
     awaiting: bool,
+    /// Own command replies (/ru, /fr, /morse, ...) jump ahead of the relay backlog.
+    priority: bool,
 }
 
 #[derive(Clone)]
@@ -396,6 +398,7 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         name_failed: HashSet::new(),
         pending_names: Vec::new(),
         name_lookups_inflight: HashSet::new(),
+        prio_entries: HashSet::new(),
         own_steam_id: None,
         status_query_id: None,
         status_query_at: Instant::now(),
@@ -670,6 +673,8 @@ struct Engine {
     /// Party chat messages waiting for their SteamID → name lookup.
     pending_names: Vec<chat::ChatMessage>,
     name_lookups_inflight: HashSet<String>,
+    /// History entry ids of own command replies queued with priority.
+    prio_entries: HashSet<u64>,
     /// The local player's own SteamID3, once learned from an own party-chat echo or by
     /// matching the resolved name against the `name` cvar.
     own_steam_id: Option<String>,
@@ -1117,6 +1122,7 @@ impl Engine {
             player,
             preview,
             awaiting,
+            priority: self.prio_entries.contains(&entry_id),
         });
         self.dbg(&format!("queued group {gid} for entry {entry_id} on {}", channel.as_str()));
         true
@@ -1150,21 +1156,30 @@ impl Engine {
         if self.inflight.is_some() || now < self.next_send_at {
             return;
         }
-        let (gid, seg_idx, seg, channel) = match self.groups.front() {
-            Some(g) => {
-                if g.awaiting {
-                    // Keep arrival order: wait for the front message's translation instead of
-                    // letting later messages jump ahead.
-                    return;
-                }
-                if g.submitted >= g.segments.len() {
-                    let g = self.groups.pop_front().unwrap();
-                    self.complete_group(g);
-                    return;
-                }
-                (g.id, g.submitted, g.segments[g.submitted].clone(), g.channel)
-            }
+        // Own command replies (priority groups) jump the relay backlog so a `/ru ...` typed in
+        // game answers right away even while incoming messages are still translating.
+        let pos = match self.groups.iter().position(|g| g.priority) {
+            Some(p) => p,
+            None if !self.groups.is_empty() => 0,
             None => return,
+        };
+        {
+            let g = &self.groups[pos];
+            if g.awaiting {
+                // Keep arrival order: wait for the front message's translation instead of
+                // letting later messages jump ahead. Priority groups only wait for their own
+                // (own-command) translation.
+                return;
+            }
+            if g.submitted >= g.segments.len() {
+                let g = self.groups.remove(pos).unwrap();
+                self.complete_group(g);
+                return;
+            }
+        }
+        let (gid, seg_idx, seg, channel) = {
+            let g = &self.groups[pos];
+            (g.id, g.submitted, g.segments[g.submitted].clone(), g.channel)
         };
         if !self.limiter.allow(&self.cfg) {
             return;
@@ -1254,6 +1269,7 @@ impl Engine {
     }
 
     fn complete_group(&mut self, g: Group) {
+        self.prio_entries.remove(&g.entry_id);
         let total = g.segments.len();
         let confirmed = g.confirmed.min(total);
         self.counters.sent_messages += 1;
@@ -1282,6 +1298,7 @@ impl Engine {
     }
 
     fn fail_group(&mut self, g: Group, error: String) {
+        self.prio_entries.remove(&g.entry_id);
         self.counters.failed += 1;
         if let Some(mut e) = self.history.get(g.entry_id).cloned() {
             e.status = "failed".into();
@@ -1294,6 +1311,7 @@ impl Engine {
     fn clear_queue(&mut self) {
         let mut cleared = 0;
         while let Some(g) = self.groups.pop_front() {
+            self.prio_entries.remove(&g.entry_id);
             cleared += 1;
             if let Some(mut e) = self.history.get(g.entry_id).cloned() {
                 e.status = "expired".into();
@@ -2425,6 +2443,7 @@ impl Engine {
     fn send_plain_message(&mut self, text: &str, ch: Channel) {
         let text = text.to_string();
         let id = self.alloc_id();
+        self.prio_entries.insert(id);
         let plan = segment::plan("", &text, &self.outgoing_segments());
         let entry = HistoryEntry {
             id,
@@ -2528,6 +2547,7 @@ impl Engine {
 
     fn start_outgoing(&mut self, text: &str, target_lang: &str, ch: Channel) {
         let id = self.alloc_id();
+        self.prio_entries.insert(id);
         let entry = HistoryEntry {
             id,
             ts: history::now_ts(),
