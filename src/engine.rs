@@ -2041,6 +2041,25 @@ impl Engine {
                         }
                     }
                 }
+                // A "translation" that is identical to the source means the provider could not
+                // really translate it (profanity filter, already the same wording, ...): never
+                // relay the untranslated text back with a [XX] tag.
+                let src_fp = normalize_fp(&entry.original);
+                let out_fp = normalize_fp(&res.text);
+                if !out_fp.is_empty() && out_fp == src_fp {
+                    e.status = "skipped".into();
+                    e.detail = Some("Translator returned the text unchanged - not relayed".into());
+                    self.upsert(e);
+                    if let Some(pos) = self.groups.iter().position(|g| g.entry_id == id && g.awaiting) {
+                        self.groups.remove(pos);
+                    }
+                    self.set_notice(
+                        format!("Not relayed {}: translation came back unchanged ({})", player, preview_of(&res.text, 60)),
+                        false,
+                    );
+                    self.dbg(&format!("dropped entry {id}: translation identical to the original text"));
+                    return;
+                }
                 self.counters.translated += 1;
                 self.set_provider_used(res.provider.clone());
                 let tag_code = e.src_lang.clone().unwrap_or(lang_code);
