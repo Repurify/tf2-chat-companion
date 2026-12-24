@@ -98,6 +98,7 @@ recognised) or in the box under the Translator feed (nothing is echoed into chat
 | `/detect <text>` | shows the detected language, sends nothing |
 | `/morse hello` | International Morse → public chat (`/morse-team`, `/morse-party` also) |
 | `/decode .... . .-.. .-.. ---` | decodes Morse, sends nothing |
+| `/advance <text>` | rewrites in absurdly advanced, pseudo-intellectual wording → public chat (`/advance-team`, `/advance-party` also; offline, no AI) |
 | `/encrypt <text>` | encrypts with your shared key and sends the `ENC1.` token (`/encrypt-team`, `/encrypt-party` also) |
 | `/decrypt <ENC1…>` | decrypts a token with your shared key and posts the text to party chat as `[DEC] …` (`-team` / `-public` override) |
 | `/languages` | lists language codes |
@@ -167,7 +168,8 @@ panel in the app:
 result (`/encrypt-ru hello` → token of «привет»); add a channel suffix like any other command:
 `/encrypt-ru-team <text>`, `/encrypt-fr-party <text>`, `/encrypt-de-public <text>`.
 Channel suffixes on their own also work for every sending command: `/ru`, `/ru-team`,
-`/ru-party`, `/morse`, `/morse-team`, `/morse-party`, `/encrypt`, `/encrypt-team`, `/encrypt-party`.
+`/ru-party`, `/morse`, `/morse-team`, `/morse-party`, `/encrypt`, `/encrypt-team`, `/encrypt-party`,
+`/advance`, `/advance-team`, `/advance-party`.
 
 **Long messages:** if the `ENC1.…` token would not fit in one TF2 chat message (127 chars),
 the text is split and sent as several `ENC1.…` tokens, one per chat line. Each token

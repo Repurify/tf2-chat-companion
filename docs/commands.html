@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TF2 Chat Companion Commands — /ru, /morse, /encrypt, /auto and more (TF2 chat translator)</title>
-<meta name="description" content="Full list of TF2 Chat Companion chat commands for Team Fortress 2: /ru /fr /de /es translate-and-send, /auto, /detect, /morse, /decode, /encrypt, /decrypt and sticky +ru/+morse/+encrypt modes, with -team and -party channel variants.">
+<title>TF2 Chat Companion Commands — /ru, /morse, /encrypt, /auto, /advance and more (TF2 chat translator)</title>
+<meta name="description" content="Full list of TF2 Chat Companion chat commands for Team Fortress 2: /ru /fr /de /es translate-and-send, /auto, /detect, /morse, /decode, /advance (absurdly advanced wording), /encrypt, /decrypt and sticky +ru/+morse/+encrypt/+advance modes, with -team and -party channel variants.">
 <link rel="canonical" href="https://repurify.github.io/tf2-chat-companion/commands.html">
 <link rel="icon" type="image/png" href="favicon.png">
 <meta property="og:type" content="article">
@@ -77,6 +77,7 @@
   <tr><td><code>/morse-team &lt;msg&gt;</code></td><td>Morse to team chat.</td></tr>
   <tr><td><code>/morse-party &lt;msg&gt;</code></td><td>Morse to party chat.</td></tr>
   <tr><td><code>/decode &lt;morse&gt;</code></td><td>Decode Morse code without sending anything.</td></tr>
+  <tr><td><code>/advance &lt;message&gt;</code></td><td>Rewrite the message in absurdly advanced, pseudo-intellectual wording and send it publicly (offline rewriter, no AI). Example: <code>/advance thank you friend</code> → <code>Permit me to elucidate: sincere gratitude esteemed collaborator …</code>. <code>/advance-team</code> / <code>/advance-party</code> send to team / party chat.</td></tr>
 </table>
 <p>Incoming Morse code in chat is also decoded and relayed as <code>[MORSE DECODED] …</code>.</p>
 
@@ -99,6 +100,7 @@
   <tr><td><code>+morse</code> / <code>+morse-team</code> / <code>+morse-party</code></td><td>Every plain message is sent as Morse code. Off: <code>-morse</code>.</td></tr>
   <tr><td><code>+encrypt</code> / <code>+encrypt-team</code> / <code>+encrypt-party</code></td><td>Every plain message is encrypted and sent as an <code>ENC1.</code> token. Off: <code>-encrypt</code>.</td></tr>
   <tr><td><code>+auto</code></td><td>Every plain message is auto-detected and translated to your language (Settings → Translate into). Off: <code>-auto</code>.</td></tr>
+  <tr><td><code>+advance</code> / <code>+advance-team</code> / <code>+advance-party</code></td><td>Every plain message is rewritten into absurdly advanced, pseudo-intellectual wording. Off: <code>-advance</code>.</td></tr>
 </table>
 <p>Slash commands still work while a sticky mode is active. Plain text without a leading <code>/</code> is sent as typed to the configured outgoing channel (or through the active sticky mode).</p>
 
@@ -107,6 +109,7 @@
 /de-team push the cart           → German translation in team chat
 /fr-party see you at mid         → French translation in party chat
 /morse SOS HELP                  → ... --- ...   .... . .-.. .--.
+/advance gg                      → a consummate manifestation of sportsmanlike conduct
 /encrypt-ru meet at spawn        → ENC1.… token (Russian plaintext)
 +de                               → every message you type is sent in German
 -de                               → back to normal</code></pre>

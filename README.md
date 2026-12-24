@@ -31,7 +31,7 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 
    Groups are sent whole and in order; concurrent players' groups never interleave.
 
-3. **Chat commands typed in TF2** — messages from your own player are read from the console log (public/team chat directly, party chat via `tf_mm_partyclient_debug 1`) and recognised as commands:
+3. **Chat commands typed in TF2** — messages from your own player are read from the console log (public/team chat directly, party chat via `tf_mm_partyclient_debug 1`) and recognised as commands (including `/advance`, the offline absurdly-advanced-wording rewriter):
 
    | Command | Effect |
    |---|---|
@@ -42,13 +42,14 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
    | `/detect <text>` | show the detected language (nothing is sent) |
    | `/morse <text>` | encode to International Morse and send to public chat (`/morse-team`, `/morse-party` too) |
    | `/decode <morse>` | decode Morse (nothing is sent) |
+   | `/advance <text>` | rewrite in absurdly advanced, pseudo-intellectual wording and send to public chat (`/advance-team`, `/advance-party` too; offline rewriter, no AI) |
    | `/encrypt <text>` | encrypt with the shared key and send the `ENC1.` token (`/encrypt-team`, `/encrypt-party` too); a message too long for one TF2 chat line is split into several `ENC1.` messages, each decryptable on its own |
    | `/encrypt-<code> <text>` | translate into that language first, then encrypt the translation and send the token — channel suffix works too (`/encrypt-ru hello`, `/encrypt-fr-team hello`, `/encrypt-de-party hello`) |
    | `/decrypt <ENC1…>` | decrypt a token and post the text to party chat as `[DEC] …` (`-team` / `-public` override) |
    | `/languages` / `/help` | reference in-app (nothing is sent) |
 
    **Sticky mode** — put `+` in front of a command token and every message you type afterwards (TF2 chat or the feed box) is sent that way until you type the matching `-`:
-   `+ru` / `-ru` (every message → Russian, public chat), `+ru-team`, `+ru-party`, `+morse`, `+morse-team`, `+morse-party`, `+encrypt`, `+encrypt-team`, `+auto`, any `+<code>`; the top bar shows `STICKY +ru → public` while active. Slash commands still work meanwhile, and ordinary chat like `+rep` or `+1` is not treated as a toggle.
+   `+ru` / `-ru` (every message → Russian, public chat), `+ru-team`, `+ru-party`, `+morse`, `+morse-team`, `+morse-party`, `+encrypt`, `+encrypt-team`, `+advance`, `+advance-team`, `+advance-party`, `+auto`, any `+<code>`; the top bar shows `STICKY +ru → public` while active. Slash commands still work meanwhile, and ordinary chat like `+rep` or `+1` is not treated as a toggle.
 
    Only explicitly supported commands are recognised; `/exec`, `/rcon_password` and any other chat text are never executed. Unknown slash messages are ignored.
 

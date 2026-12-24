@@ -1734,6 +1734,7 @@ impl Engine {
                     | Command::EncryptLang { .. }
                     | Command::Decrypt { .. }
                     | Command::Languages { .. }
+                    | Command::Advance { .. }
                     | Command::Help => {
                         self.dbg(&format!("chat command from own player in {} chat: {}", m.channel.as_str(), trimmed));
                         self.on_user_input(trimmed);
@@ -2337,6 +2338,41 @@ impl Engine {
                 }
                 Err(e) => self.set_notice(e, true),
             },
+            Command::Advance { text, channel } => {
+                if text.trim().is_empty() {
+                    self.set_notice("/advance needs a message, e.g. /advance hello everyone", true);
+                    return;
+                }
+                let ch = channel
+                    .as_deref()
+                    .and_then(Channel::from_str)
+                    .unwrap_or_else(|| self.cfg.out_channel());
+                let out_text = crate::advance::rewrite(&text);
+                let id = self.alloc_id();
+                self.prio_entries.insert(id);
+                let plan = segment::plan("", &out_text, &self.outgoing_segments());
+                let entry = HistoryEntry {
+                    id,
+                    ts: history::now_ts(),
+                    direction: "out".into(),
+                    player: "You".into(),
+                    channel: ch.as_str().into(),
+                    original: text.clone(),
+                    translated: Some(out_text.clone()),
+                    src_lang: None,
+                    tgt_lang: "advance".into(),
+                    status: "queued".into(),
+                    provider: Some("advance".into()),
+                    segments: plan.segments.clone(),
+                    relay_channel: Some(ch.as_str().into()),
+                    detail: None,
+                    confidence: None,
+                };
+                self.upsert(entry);
+                self.enqueue_placeholder(id, ch, "You".into(), preview_of(&out_text, 60));
+                self.attach_segments(id, ch, plan.segments, preview_of(&out_text, 60));
+                self.set_notice(format!("Advanced → {}: {}", ch.label(), preview_of(&out_text, 80)), false);
+            }
             Command::Decode { text } => match morse::decode(&text) {
                 Ok(decoded) => self.set_notice(format!("Decoded: {decoded}"), false),
                 Err(e) => self.set_notice(e, true),
@@ -2518,6 +2554,7 @@ impl Engine {
                 commands::StickyKind::Auto => format!("auto → {}", self.cfg.target_lang.to_uppercase()),
                 commands::StickyKind::Morse => "Morse code".to_string(),
                 commands::StickyKind::Encrypt => "an encrypted ENC1 token".to_string(),
+                commands::StickyKind::Advance => "absurdly advanced wording".to_string(),
             };
             let suffix = spec.channel.as_deref().map(|c| format!("-{c}")).unwrap_or_default();
             let stop = format!("-{}{}", spec.kind.token(), suffix);
@@ -2552,6 +2589,7 @@ impl Engine {
             commands::StickyKind::Auto => format!("/auto{suffix} {msg}"),
             commands::StickyKind::Morse => format!("/morse{suffix} {msg}"),
             commands::StickyKind::Encrypt => format!("/encrypt{suffix} {msg}"),
+            commands::StickyKind::Advance => format!("/advance{suffix} {msg}"),
         };
         self.dbg(&format!("sticky mode: {line}"));
         self.on_user_input(&line);

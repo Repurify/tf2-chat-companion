@@ -26,6 +26,7 @@ pub enum StickyKind {
     Auto,
     Morse,
     Encrypt,
+    Advance,
 }
 
 impl StickyKind {
@@ -36,6 +37,7 @@ impl StickyKind {
             StickyKind::Auto => "auto",
             StickyKind::Morse => "morse",
             StickyKind::Encrypt => "encrypt",
+            StickyKind::Advance => "advance",
         }
     }
 }
@@ -74,6 +76,7 @@ pub fn parse_sticky(input: &str) -> Option<StickySpec> {
         "auto" => StickyKind::Auto,
         "morse" => StickyKind::Morse,
         "encrypt" => StickyKind::Encrypt,
+        "advance" => StickyKind::Advance,
         other if other.len() == 2 && lang::lookup(other).is_some() => StickyKind::Lang(other.to_string()),
         _ => return None,
     };
@@ -90,6 +93,8 @@ pub enum Command {
     Detect { text: String },
     /// `/morse text`, `/morse-team text`, ... - encode text to Morse and send it.
     Morse { text: String, channel: Option<String> },
+    /// `/advance text`, `/advance-team text`, ... - rewrite into absurdly advanced wording.
+    Advance { text: String, channel: Option<String> },
     /// `/decode ....` - decode Morse locally, send nothing.
     Decode { text: String },
     /// `/encrypt text` - encrypt with the shared key and send the ENC1 token to the channel.
@@ -137,6 +142,7 @@ pub fn parse(input: &str) -> Command {
     match base.as_str() {
         "auto" => Command::Auto { text, channel },
         "morse" => Command::Morse { text, channel },
+        "advance" => Command::Advance { text, channel },
         "encrypt" => Command::Encrypt { text, channel },
         "detect" if channel.is_none() => Command::Detect { text },
         "decode" if channel.is_none() => Command::Decode { text },
@@ -181,6 +187,8 @@ pub fn help_text() -> String {
          /morse <message>    Convert to Morse code and send publicly\n\
          /morse-team <msg>   Convert to Morse and send to team chat (/morse-party for party chat)\n\
          /decode <morse>     Decode Morse code (nothing is sent)\n\
+         /advance <message>  Rewrite the message in absurdly advanced wording and send it\n\
+         /advance-team <msg> Same, to team chat (/advance-party for party chat)\n\
          /encrypt <msg>      Encrypt with your shared key and send the ENC1 token publicly\n\
          /encrypt-team <m>   Same, to team chat (/encrypt-party for party chat)\n\
          /encrypt-<code> <m> Translate to that language first, then encrypt and send the token\n\
@@ -189,8 +197,9 @@ pub fn help_text() -> String {
          /languages          List available language codes (party chat; /languages-team, /languages-public)\n\
          /help               Show this reference\n\
          Sticky mode: type +ru (or +ru-team / +ru-party, +morse, +morse-team, +encrypt, +auto,\n\
-         any /<code>) once, then every message you type is sent that way until you type -ru\n\
-         (or the matching -morse / -encrypt / -auto ...). Slash commands still work meanwhile.\n\
+         +advance, any /<code>) once, then every message you type is sent that way until you\n\
+         type -ru (or the matching -morse / -encrypt / -auto / -advance ...). Slash commands\n\
+         still work meanwhile.\n\
          Text without a slash is sent as typed to the configured outgoing channel.\n\n\
          Language codes: {}\n\
          Also available: {}",
@@ -264,6 +273,25 @@ mod tests {
         assert!(matches!(parse("/decode-team ...."), Command::Unknown { .. }));
         assert!(matches!(parse("/help-team"), Command::Unknown { .. }));
         assert!(matches!(parse("/ru-bogus hi"), Command::Unknown { .. }));
+    }
+
+    #[test]
+    fn parses_advance_commands() {
+        assert_eq!(parse("/advance hello everyone"), Command::Advance { text: "hello everyone".into(), channel: None });
+        assert_eq!(parse("/advance-party hello"), Command::Advance { text: "hello".into(), channel: Some("party".into()) });
+        assert_eq!(parse("/advance-team hello"), Command::Advance { text: "hello".into(), channel: Some("team".into()) });
+        assert_eq!(parse("/ADVANCE hi"), Command::Advance { text: "hi".into(), channel: None });
+        let on = parse_sticky("+advance").unwrap();
+        assert!(on.on);
+        assert_eq!(on.kind, StickyKind::Advance);
+        assert_eq!(on.channel, None);
+        let off = parse_sticky("-advance-party").unwrap();
+        assert!(!off.on);
+        assert_eq!(off.kind, StickyKind::Advance);
+        assert_eq!(off.channel.as_deref(), Some("party"));
+        assert!(parse_sticky("+advanced").is_none());
+        assert!(help_text().contains("/advance"));
+        assert!(help_text().contains("+advance"));
     }
 
     #[test]
