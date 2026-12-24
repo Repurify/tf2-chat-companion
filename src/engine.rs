@@ -630,6 +630,19 @@ fn save_names(names: &HashMap<String, String>) {
 }
 
 /// Extracts the player name from the reply to the `name` cvar query.
+/// TF2 briefly reports placeholder names ("unnamed", "Player", ...) for the local player around
+/// deaths / respawns / map changes. Never learn or follow those as our own name.
+pub fn is_placeholder_own_name(name: &str) -> bool {
+    let t = name.trim();
+    if t.is_empty() || t.chars().count() < 2 {
+        return true;
+    }
+    matches!(
+        t.to_ascii_lowercase().as_str(),
+        "unnamed" | "player" | "player one" | "player1" | "player 1" | "unknown" | "none" | "null" | "disconnected"
+    )
+}
+
 pub fn parse_name_reply(body: &str) -> Option<String> {
     let after_eq = match body.find('=') {
         Some(i) => &body[i + 1..],
@@ -1066,8 +1079,12 @@ impl Engine {
             self.name_query_id = None;
             if let Some(name) = parse_name_reply(body) {
                 // Auto-detect the local player's name from TF2's own `name` cvar reply whenever
-                // the config doesn't pin one, and follow in-game renames.
-                if self.cfg.own_name.trim().is_empty() && self.own_name != name {
+                // the config doesn't pin one, and follow in-game renames. TF2 reports "unnamed"
+                // for a moment around deaths / respawns, so placeholder names are ignored -
+                // otherwise own kills (trash talk) and own deaths would stop matching.
+                if is_placeholder_own_name(&name) {
+                    self.dbg(&format!("ignored placeholder own name from TF2: {name}"));
+                } else if self.cfg.own_name.trim().is_empty() && self.own_name != name {
                     self.dbg(&format!("own name detected from TF2: {name}"));
                     self.own_name = name;
                 }
@@ -1623,7 +1640,10 @@ impl Engine {
         // afterwards follows renames of the same SteamID.
         if let Some(own_sid) = self.own_steam_id.clone() {
             if let Some((_, name)) = players.iter().find(|(sid, _)| *sid == own_sid) {
-                if !same_player_name(name, &self.own_name) && self.cfg.own_name.trim().is_empty() {
+                if !is_placeholder_own_name(name)
+                    && !same_player_name(name, &self.own_name)
+                    && self.cfg.own_name.trim().is_empty()
+                {
                     self.dbg(&format!("own name updated from status: {name}"));
                     self.own_name = name.clone();
                 }
@@ -2969,6 +2989,17 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholder_own_names_are_rejected() {
+        assert!(is_placeholder_own_name("unnamed"));
+        assert!(is_placeholder_own_name("Unnamed"));
+        assert!(is_placeholder_own_name("Player"));
+        assert!(is_placeholder_own_name(""));
+        assert!(is_placeholder_own_name("x"));
+        assert!(!is_placeholder_own_name("TestPlayer"));
+        assert!(!is_placeholder_own_name("some guy"));
+    }
 
     #[test]
     fn casual_first_mirrors_source_letter_case() {
