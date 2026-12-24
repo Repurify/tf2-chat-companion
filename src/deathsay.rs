@@ -32,15 +32,20 @@ fn strip_decor(s: &str) -> String {
         .to_string()
 }
 
-/// Shortens a killer name for chat (max 22 chars, ellipsis when cut).
+/// Shortens a killer name for chat: ASCII only (community servers like UGC filter non-ASCII
+/// chat), max 22 chars, three dots when cut.
 fn short_killer(killer: &str) -> String {
-    let v = strip_decor(killer);
+    let v = crate::trashtalk::ascii_clean(killer);
+    let v = v.trim();
+    if v.is_empty() {
+        return "someone".to_string();
+    }
     if v.chars().count() <= 22 {
-        v
+        v.to_string()
     } else {
-        let mut s: String = v.chars().take(21).collect();
-        s.push('…');
-        s
+        let mut s: String = v.chars().take(19).collect();
+        s.push_str("...");
+        s.trim().to_string()
     }
 }
 
@@ -318,7 +323,19 @@ mod tests {
     fn long_killer_is_shortened() {
         let l = line_for("A_Very_Long_Player_Name_That_Keeps_Going", "scattergun", 0, &[]);
         assert!(l.chars().count() <= 60, "{l}");
-        assert!(l.contains('…') || !l.contains("A_Very_Long_Player_Name_That_Keeps_Going"));
+        assert!(l.contains("...") || !l.contains("A_Very_Long_Player_Name_That_Keeps_Going"));
+        assert!(l.is_ascii(), "{l}");
+    }
+
+    #[test]
+    fn unicode_killer_names_become_ascii() {
+        for nm in ["☃", "♃", "†bullseyeツ", "бонпари кошмарик", "José", "VERY EVIL CAT!!! [Kikko]"] {
+            for seq in 0..12u64 {
+                let l = line_for(nm, "scattergun", seq, &[]);
+                assert!(l.is_ascii(), "non-ascii output: {l}");
+                assert!(!l.trim().is_empty());
+            }
+        }
     }
 
     #[test]

@@ -241,9 +241,16 @@ struct InFlight {
 #[derive(Clone)]
 struct PendingKill {
     victim: String,
+    /// Killfeed weapon token (market_gardener, obj_sentrygun3, tf_projectile_pipe_remote, ...).
+    weapon: String,
     class: Option<&'static str>,
-    /// Kill was a crit, a headshot or a one-shot weapon kill.
+    /// Killfeed `(crit)` suffix.
+    crit: bool,
+    /// Kill was a crit, a headshot or a one-shot weapon kill (group trigger).
     crit_like: bool,
+    /// Kill was a crit/headshot with a headshot-capable weapon (sniper rifle, The Classic,
+    /// huntsman, ambassador) - only these get the headshot-specific trash-talk lines.
+    headshot: bool,
 }
 
 struct RateLimiter {
@@ -2801,7 +2808,13 @@ impl Engine {
             for k in kills {
                 let seq = self.trash_talk_seq;
                 self.trash_talk_seq = seq.wrapping_add(1);
-                let msg = crate::trashtalk::line_for(&k.victim, k.class, seq, &custom);
+                let style = crate::trashtalk::KillStyle {
+                    weapon: &k.weapon,
+                    class: k.class,
+                    crit: k.crit,
+                    headshot: k.headshot,
+                };
+                let msg = crate::trashtalk::line_for(&k.victim, style, seq, &custom);
                 self.dbg(&format!(
                     "killfeed: you killed {} ({}) -> trash talk: {}",
                     k.victim,
@@ -2849,14 +2862,24 @@ impl Engine {
         if own_kill && !own_death && self.cfg.trash_talk {
             let class = crate::trashtalk::weapon_class(&k.weapon);
             let crit_like = k.crit || k.headshot || crate::trashtalk::is_one_shot(&k.weapon);
-            self.trash_burst.push(PendingKill { victim: k.victim.clone(), class, crit_like });
+            let headshot = (k.crit || k.headshot) && crate::trashtalk::is_headshot_weapon(&k.weapon);
+            self.trash_burst.push(PendingKill {
+                victim: k.victim.clone(),
+                weapon: k.weapon.clone(),
+                class,
+                crit: k.crit,
+                crit_like,
+                headshot,
+            });
             self.trash_burst_last = Instant::now();
             self.dbg(&format!(
-                "killfeed: you killed {} with {} ({}) crit_like={} burst={}",
+                "killfeed: you killed {} with {} ({}) crit={} crit_like={} headshot={} burst={}",
                 k.victim,
                 k.weapon,
                 class.unwrap_or("generic"),
+                k.crit,
                 crit_like,
+                headshot,
                 self.trash_burst.len()
             ));
             // Group thresholds post immediately (no extra wait): 4+ kills in the burst, or

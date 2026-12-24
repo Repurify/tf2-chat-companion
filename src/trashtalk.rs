@@ -96,8 +96,9 @@ const CLASS_WEAPONS: &[(&str, &[&str])] = &[
         "kritzkrieg", "quick_fix", "vaccinator", "solemn_vow",
     ]),
     ("sniper", &[
-        "sniper_rifle", "smg", "kukri", "arrow", "huntsman", "jarate", "bazaar", "bushwacka",
-        "shahanshah", "machina", "hitmans", "awper", "carbon_freezer", "tribalman", "sydney",
+        "sniper_rifle", "sniperrifle", "the_classic", "kukri", "arrow", "huntsman", "jarate",
+        "bazaar", "bushwacka", "shahanshah", "machina", "hitmans", "awper", "carbon_freezer",
+        "tribalman", "sydney",
     ]),
     ("spy", &[
         "knife", "revolver", "ambassador", "enforcer", "diamondback", "letranger", "spy_cicle",
@@ -278,11 +279,7 @@ const CLASS_LINES: &[(&str, &[&str])] = &[
         "{name} got operated on.",
     ]),
     ("sniper", &[
-        "{name} didn't zigzag.",
-        "headshot, {name}.",
-        "one shot, {name}.",
         "{name} got sniped from across the map.",
-        "{name} stood still. thanks {name}.",
         "{name} walked into the scope.",
         "{name} got picked off.",
         "click, {name}.",
@@ -291,13 +288,11 @@ const CLASS_LINES: &[(&str, &[&str])] = &[
         "{name} never saw it coming.",
         "{name} got clicked on.",
         "{name} got deleted from range.",
-        "{name} got their head checked.",
-        "{name} forgot to strafe.",
-        "{name} held still. you died.",
         "{name} got dropped.",
-        "{name} got domed.",
         "{name} got out-ranged.",
         "{name} got sent to the respawn room.",
+        "{name} got bodied from range.",
+        "nice shot, {name}? nope, just me.",
     ]),
     ("spy", &[
         "backstabbed, {name}.",
@@ -322,6 +317,349 @@ const CLASS_LINES: &[(&str, &[&str])] = &[
         "{name} learned to spycheck the hard way.",
     ]),
 ];
+
+/// Headshot / one-shot sniper templates - only used when the kill really was a crit / headshot
+/// with a headshot-capable weapon (sniper rifle, The Classic, huntsman, ambassador). A bodyshot
+/// or an SMG kill gets the plain sniper / generic pools instead.
+const HEADSHOT_LINES: &[&str] = &[
+    "headshot, {name}.",
+    "one shot, {name}.",
+    "{name} got their head checked.",
+    "{name} got domed.",
+    "{name} didn't zigzag.",
+    "{name} stood still. thanks {name}.",
+    "{name} forgot to strafe.",
+    "{name} held still. you died.",
+    "{name} got their head examined.",
+    "click, {name}. headshot.",
+    "{name} never moved. headshot.",
+    "{name} got their bell rung.",
+];
+
+/// Weapons that can actually headshot (their crit kills are headshots).
+pub fn is_headshot_weapon(weapon: &str) -> bool {
+    let w = weapon.to_ascii_lowercase();
+    if w.is_empty() {
+        return false;
+    }
+    ["sniperrifle", "sniper_rifle", "the_classic", "huntsman", "tf_projectile_arrow", "arrow", "ambassador"]
+        .iter()
+        .any(|k| w.contains(k))
+}
+
+/// Crit (non-headshot) kill lines - used when the killfeed shows `(crit)` and the weapon is not
+/// a headshot weapon (e.g. a crit scattergun / rocket / minigun kill).
+const CRIT_LINES: &[&str] = &[
+    "crit, {name}. cry about it.",
+    "random crits are skill, {name}.",
+    "that crit was for you, {name}.",
+    "{name} got crit. stay mad.",
+    "crit! {name} can't even be mad.",
+    "the game chose {name} to lose.",
+    "{name} got deleted in one crit.",
+    "one crit, one {name} down.",
+    "{name} just donated a crit to me.",
+    "crit diff, {name}.",
+    "{name} got crit and {name} knows it.",
+    "blame the crit, {name}.",
+    "{name} ate a crit. rip.",
+    "crits love me, {name} hates it.",
+    "no skill needed, just crits. {name}.",
+    "crit happens. mostly to {name}.",
+];
+
+/// Weapon-specific lines, keyed by killfeed weapon token (substring match, first hit wins:
+/// the table is ordered so longer tokens come before their prefixes, e.g. sticky pipes before
+/// plain pipes). Even kills with a matching weapon use these instead of the class pool.
+const WEAPON_LINES: &[(&str, &[&str])] = &[
+    ("market_gardener", &[
+        "{name} got planted.",
+        "market garden: {name} harvested.",
+        "{name} went up. didn't come down.",
+        "straight down on {name}.",
+        "{name} got raked by a gardener.",
+        "{name} is fertilizer now.",
+        "{name} got picked fresh.",
+        "rocket jump, shovel drop. {name}.",
+        "{name} never saw the landing.",
+    ]),
+    ("sentrygun", &[
+        "my sentry says hi, {name}.",
+        "{name} got mowed down by a machine.",
+        "{name} walked into a turret.",
+        "sentry 1, {name} 0.",
+        "my gun did the work, {name}.",
+        "{name} got lvl 3'ed.",
+        "the turret doesn't miss, {name}.",
+        "{name} got deleted by a robot.",
+        "{name} lost to a piece of metal.",
+    ]),
+    ("minisentry", &[
+        "mini sentry 1, {name} 0.",
+        "{name} lost to a tiny turret.",
+        "my mini says no, {name}.",
+        "{name} got chipped by a mini.",
+        "{name} walked into mini range.",
+        "mini sentry says hi, {name}.",
+    ]),
+    ("tf_projectile_pipe_remote", &[
+        "{name} stepped on a sticky.",
+        "{name} found my trap.",
+        "boom, {name}.",
+        "sticky'd, {name}.",
+        "{name} didn't watch the floor.",
+        "{name} got blown sky high.",
+        "{name} walked into the trap.",
+        "{name} got detonated.",
+        "{name} heard the beep too late.",
+    ]),
+    ("stickybomb_launcher", &[
+        "sticky'd, {name}.",
+        "boom, {name}.",
+        "{name} found my sticky.",
+        "{name} stepped on it.",
+        "{name} got blown up.",
+        "{name} didn't check the floor.",
+    ]),
+    ("quickiebomb_launcher", &[
+        "quick bomb, {name}.",
+        "{name} got blown up fast.",
+        "{name} didn't even hear it.",
+        "boom, {name}.",
+        "{name} stepped on a quickie.",
+        "{name} got detonated.",
+    ]),
+    ("tf_projectile_pipe", &[
+        "{name} found my pipe.",
+        "{name} got pipe'd.",
+        "{name} ate a grenade.",
+        "{name} got lobbed.",
+        "{name} didn't see it bounce.",
+        "direct pipe on {name}.",
+        "{name} got blown back to spawn.",
+    ]),
+    ("loch_n_load", &[
+        "{name} got loaded.",
+        "{name} ate a loch pipe.",
+        "{name} took a direct loch.",
+        "{name} got exploded instantly.",
+        "{name} found my pipe.",
+    ]),
+    ("iron_bomber", &[
+        "{name} got bomber'd.",
+        "{name} ate iron.",
+        "{name} got blasted by a bomber.",
+        "{name} got exploded.",
+        "{name} didn't see the cluster.",
+    ]),
+    ("tf_projectile_rocket", &[
+        "{name} ate a rocket.",
+        "{name} got rocketed.",
+        "splash hit, {name}.",
+        "rocket to the face, {name}.",
+        "{name} got blasted.",
+        "to the moon, {name}.",
+        "{name} took the direct hit. embarrassing.",
+        "{name} forgot to jump.",
+        "{name} got airmailed a rocket.",
+    ]),
+    ("blackbox", &[
+        "{name} fed my black box.",
+        "{name} got rocketed and healed me.",
+        "{name} ate a blackbox rocket.",
+        "thanks for the hp, {name}.",
+        "{name} got rocketed.",
+        "{name} got blasted.",
+    ]),
+    ("cow_mangler", &[
+        "{name} got mangled.",
+        "{name} got moo'd.",
+        "cow mangler says moo, {name}.",
+        "{name} got blasted by a mangler.",
+        "{name} got rocketed.",
+    ]),
+    ("rocketlauncher_directhit", &[
+        "direct hit on {name}.",
+        "{name} got direct-hit.",
+        "{name} took it on the chin.",
+        "{name} got sniped by a rocket.",
+        "{name} got blasted.",
+    ]),
+    ("airstrike", &[
+        "{name} got airstruck.",
+        "{name} got rained on.",
+        "air strike says hi, {name}.",
+        "{name} got bombed.",
+        "{name} got blasted.",
+    ]),
+    ("reserve_shooter", &[
+        "{name} got peppered.",
+        "{name} got a rocket from reserve.",
+        "{name} got blasted.",
+    ]),
+    ("tf_projectile_arrow", &[
+        "{name} got pinned.",
+        "{name} got an arrow.",
+        "{name} got skewered.",
+        "bow down, {name}.",
+        "{name} got hit by a stick.",
+        "{name} caught a huntsman shot.",
+        "{name} got pinned to the wall.",
+        "{name} got arced.",
+    ]),
+    ("huntsman", &[
+        "{name} got pinned.",
+        "{name} got an arrow.",
+        "{name} got skewered.",
+        "bow down, {name}.",
+        "{name} got hit by a stick.",
+        "{name} caught a huntsman shot.",
+    ]),
+    ("knife", &[
+        "backstabbed, {name}.",
+        "{name} never checked their back.",
+        "{name} got the knife.",
+        "stab stab, {name}.",
+        "{name} got a spine adjustment.",
+        "{name} didn't look behind.",
+        "right in the back, {name}.",
+        "{name} got back-doored.",
+        "{name} trusted the wrong teammate.",
+        "{name} never turns around.",
+        "{name} got backstabbed. classic.",
+        "{name} got shanked.",
+        "{name} got a knife. no notes.",
+        "{name} learned to spycheck too late.",
+    ]),
+    ("kunai", &[
+        "backstabbed, {name}.",
+        "{name} gave me free health.",
+        "kunai says thanks, {name}.",
+        "{name} never checked their back.",
+        "{name} got the knife.",
+        "{name} got a spine adjustment.",
+        "stab stab, {name}.",
+        "{name} never turns around.",
+        "{name} got shanked.",
+    ]),
+    ("spy_cicle", &[
+        "backstabbed, {name}.",
+        "{name} never checked their back.",
+        "spycicle says hi, {name}.",
+        "{name} got the knife.",
+        "{name} got stabbed.",
+        "stab stab, {name}.",
+        "{name} never turns around.",
+        "{name} got shanked.",
+    ]),
+    ("big_earner", &[
+        "backstabbed, {name}.",
+        "big earner says cha-ching, {name}.",
+        "{name} never checked their back.",
+        "{name} got the knife.",
+        "{name} got a spine adjustment.",
+        "stab stab, {name}.",
+    ]),
+    ("eternal_reward", &[
+        "backstabbed, {name}.",
+        "{name} got the golden knife.",
+        "{name} never checked their back.",
+        "{name} got a spine adjustment.",
+        "stab stab, {name}.",
+    ]),
+    ("fryingpan", &[
+        "{name} got served.",
+        "pan shot, {name}.",
+        "{name} got clanged.",
+        "{name} got flattened by a frying pan.",
+        "{name} got panned.",
+        "{name} got cooking'd.",
+    ]),
+    ("frying_pan", &[
+        "{name} got served.",
+        "pan shot, {name}.",
+        "{name} got clanged.",
+        "{name} got flattened by a frying pan.",
+        "{name} got panned.",
+    ]),
+    ("demokatana", &[
+        "{name} got out-sworded.",
+        "sword diff, {name}.",
+        "{name} got chopped.",
+        "{name} got cut down.",
+        "{name} lost the blade duel.",
+    ]),
+    ("sword", &[
+        "{name} got out-sworded.",
+        "sword diff, {name}.",
+        "{name} got chopped.",
+        "{name} got cut down.",
+        "{name} lost the blade duel.",
+        "{name} got slashed.",
+    ]),
+    ("scattergun", &[
+        "{name} got a face full of scattergun.",
+        "{name} ate pellets.",
+        "point blank, {name}.",
+        "{name} got scattered.",
+        "{name} got two-tapped.",
+        "scattergun says hi, {name}.",
+    ]),
+    ("force_a_nature", &[
+        "{name} got pushed off the planet.",
+        "FaN says bye, {name}.",
+        "{name} got launched.",
+        "{name} got flung.",
+        "{name} went flying.",
+    ]),
+    ("flaregun", &[
+        "{name} got flared.",
+        "{name} got lit up.",
+        "flare to the face, {name}.",
+        "{name} got a hot flash.",
+        "{name} got torched from range.",
+    ]),
+    ("scorch_shot", &[
+        "{name} got flared.",
+        "{name} got lit up.",
+        "{name} got scorched from range.",
+        "{name} got a hot flash.",
+    ]),
+    ("ubersaw", &[
+        "{name} got the ubersaw.",
+        "{name} just gave me free uber.",
+        "thanks for the charge, {name}.",
+        "{name} got sawed.",
+        "{name} got a free check-up with a side of uber.",
+    ]),
+];
+
+/// Weapon-specific pool lookup by killfeed weapon token (substring, first match in table order).
+pub fn weapon_pool(weapon: &str) -> Option<&'static [&'static str]> {
+    let w = weapon.to_ascii_lowercase();
+    if w.is_empty() {
+        return None;
+    }
+    for (needle, pool) in WEAPON_LINES {
+        if w.contains(needle) {
+            return Some(pool);
+        }
+    }
+    None
+}
+
+/// How the kill happened - decides which pool a single trash-talk line comes from.
+#[derive(Clone, Copy)]
+pub struct KillStyle<'a> {
+    /// Killfeed weapon token, e.g. `scattergun`, `market_gardener`, `obj_sentrygun3`.
+    pub weapon: &'a str,
+    /// Killer class guessed from the weapon (`weapon_class`).
+    pub class: Option<&'a str>,
+    /// Killfeed `(crit)` suffix.
+    pub crit: bool,
+    /// Crit/headshot with a headshot-capable weapon (sniper rifle, The Classic, huntsman, ambassador).
+    pub headshot: bool,
+}
 
 /// Generic templates (`{name}` = victim).
 const WITH_VICTIM: &[&str] = &[
@@ -516,16 +854,81 @@ const NO_VICTIM: &[&str] = &[
     "keep trying, champ.",
 ];
 
-/// Shortens a victim name for chat (max 22 chars, ellipsis when cut).
+/// Folds common accented Latin characters to ASCII; other non-ASCII characters are dropped by
+/// `ascii_clean`. TF2 chat is fine with Unicode, but community servers (e.g. UGC) run a
+/// non-ASCII chat filter that blocks the whole message - trash talk names must stay pure ASCII.
+fn fold_char(c: char) -> Option<char> {
+    match c {
+        '\u{2018}' | '\u{2019}' | '\u{02BC}' => Some('\''),
+        '\u{201C}' | '\u{201D}' => Some('"'),
+        '\u{2013}' | '\u{2014}' | '\u{2212}' => Some('-'),
+        '\u{2026}' => Some('.'), // caller handles this as "...": see ascii_clean
+        _ => {
+            let lower = c.to_lowercase().next().unwrap_or(c);
+            let r = match lower {
+                '\u{00E0}' | '\u{00E1}' | '\u{00E2}' | '\u{00E3}' | '\u{00E4}' | '\u{00E5}' => 'a',
+                '\u{00E7}' => 'c',
+                '\u{00E8}' | '\u{00E9}' | '\u{00EA}' | '\u{00EB}' => 'e',
+                '\u{00EC}' | '\u{00ED}' | '\u{00EE}' | '\u{00EF}' => 'i',
+                '\u{00F1}' => 'n',
+                '\u{00F2}' | '\u{00F3}' | '\u{00F4}' | '\u{00F5}' | '\u{00F6}' | '\u{00F8}' => 'o',
+                '\u{00F9}' | '\u{00FA}' | '\u{00FB}' | '\u{00FC}' => 'u',
+                '\u{00FD}' | '\u{00FF}' => 'y',
+                '\u{00DF}' => 's',
+                '\u{00E6}' => 'a',
+                '\u{0153}' => 'o',
+                _ => return None,
+            };
+            if c.is_uppercase() { Some(r.to_ascii_uppercase()) } else { Some(r) }
+        }
+    }
+}
+
+/// Cleans a player name / weapon for TF2 chat: keeps printable ASCII, folds accented Latin
+/// letters, drops everything else (Cyrillic, CJK, symbols, emoji), collapses spaces.
+/// Returns an empty string when nothing ASCII remains.
+pub fn ascii_clean(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if c.is_ascii() {
+            if c.is_ascii_graphic() || c == ' ' {
+                out.push(c);
+            } else if c.is_whitespace() {
+                out.push(' ');
+            }
+        } else if c == '\u{2026}' {
+            out.push_str("...");
+        } else if let Some(a) = fold_char(c) {
+            out.push(a);
+        }
+    }
+    // collapse runs of spaces, trim
+    let collapsed: String = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed
+}
+
+/// ASCII-safe fallback when a name has no ASCII characters left after cleaning.
+fn safe_name(fallback: &str) -> &'static str {
+    match fallback {
+        "killer" => "someone",
+        _ => "someone",
+    }
+}
+
+/// Shortens a victim name for chat: ASCII only, max 22 chars (three dots when cut).
 fn short_victim(victim: &str) -> String {
-    let v = strip_decor(victim);
+    let v = ascii_clean(victim);
+    let v = v.trim();
+    if v.is_empty() {
+        return safe_name("victim").to_string();
+    }
     let n = v.chars().count();
     if n <= 22 {
-        v
+        v.to_string()
     } else {
-        let mut s: String = v.chars().take(21).collect();
-        s.push('…');
-        s
+        let mut s: String = v.chars().take(19).collect();
+        s.push_str("...");
+        s.trim().to_string()
     }
 }
 
@@ -540,21 +943,30 @@ pub fn render(template: &str, victim: &str) -> String {
 
 /// Returns the trash-talk line for kill number `seq`.
 ///
-/// * `class` - the killer's class from the weapon (`weapon_class`); even kills use that class's
-///   pool when available, odd kills use the generic pool.
-/// * `custom` - user-supplied lines (one per line in the settings); when non-empty they replace
-///   the built-in pools entirely. `{name}` works in custom lines too.
-pub fn line_for(victim: &str, class: Option<&str>, seq: u64, custom: &[String]) -> String {
+/// Even kills pick a pool by what happened: headshot -> HEADSHOT_LINES, other crit ->
+/// CRIT_LINES, then a weapon-specific pool (WEAPON_LINES by killfeed weapon token), then the
+/// class pool from the weapon (CLASS_LINES). Odd kills use the generic pool. `custom` (user
+/// lines from Settings, one per entry) replaces all of it; `{name}` works there too.
+pub fn line_for(victim: &str, style: KillStyle, seq: u64, custom: &[String]) -> String {
     let custom: Vec<&String> = custom.iter().filter(|l| !l.trim().is_empty()).collect();
     if !custom.is_empty() {
         let pick = custom[(seq as usize) % custom.len()];
         return render(pick, victim);
     }
     if seq % 2 == 0 {
-        if let Some(cls) = class {
+        let slot = (seq / 2) as usize;
+        if style.headshot {
+            return render(HEADSHOT_LINES[slot % HEADSHOT_LINES.len()], victim);
+        }
+        if style.crit {
+            return render(CRIT_LINES[slot % CRIT_LINES.len()], victim);
+        }
+        if let Some(pool) = weapon_pool(style.weapon) {
+            return render(pool[slot % pool.len()], victim);
+        }
+        if let Some(cls) = style.class {
             if let Some((_, pool)) = CLASS_LINES.iter().find(|(c, _)| *c == cls) {
-                let pick = pool[((seq / 2) as usize) % pool.len()];
-                return render(pick, victim);
+                return render(pool[slot % pool.len()], victim);
             }
         }
     }
@@ -570,8 +982,8 @@ pub fn line_for(victim: &str, class: Option<&str>, seq: u64, custom: &[String]) 
 
 /// Weapons that kill in one shot (headshot-capable) - the "one shot" half of the group trigger.
 const ONE_SHOT_WEAPONS: &[&str] = &[
-    "sniperrifle", "sniper_rifle", "huntsman", "tf_projectile_arrow", "arrow", "ambassador",
-    "market_gardener",
+    "sniperrifle", "sniper_rifle", "the_classic", "huntsman", "tf_projectile_arrow", "arrow",
+    "ambassador", "market_gardener",
 ];
 
 /// True when the weapon is a one-shot weapon (sniper rifle, huntsman, ambassador, market gardener).
@@ -609,21 +1021,25 @@ const GROUP_CRIT: &[&str] = &[
 ];
 
 fn short_name(victim: &str, max: usize) -> String {
-    let v = strip_decor(victim);
+    let v = ascii_clean(victim);
+    let v = v.trim();
+    if v.is_empty() {
+        return safe_name("victim").to_string();
+    }
     if v.chars().count() <= max {
-        v
+        v.to_string()
     } else {
-        let mut s: String = v.chars().take(max.saturating_sub(1)).collect();
-        s.push('…');
-        s
+        let mut s: String = v.chars().take(max.saturating_sub(3)).collect();
+        s.push_str("...");
+        s.trim().to_string()
     }
 }
 
-/// Renders a group trash-talk line for a burst of kills.
+/// Renders a group trash-talk line for a burst of kills. ASCII only.
 /// `crit_like` = at least one kill in the burst was a crit or a one-shot; `seq` rotates the pool.
 pub fn burst_line(victims: &[&str], crit_like: bool, seq: u64) -> String {
     let n = victims.len();
-    let mut names: Vec<String> = victims.iter().take(4).map(|v| short_name(v, 12)).collect();
+    let names: Vec<String> = victims.iter().take(4).map(|v| short_name(v, 12)).collect();
     let mut joined = names.join(", ");
     if n > 4 {
         joined.push_str(&format!(" +{}", n - 4));
@@ -632,8 +1048,8 @@ pub fn burst_line(victims: &[&str], crit_like: bool, seq: u64) -> String {
     let t = pool[(seq as usize) % pool.len()];
     let out = t.replace("{names}", &joined).replace("{n}", &n.to_string());
     if out.chars().count() > 120 {
-        let mut c: String = out.chars().take(119).collect();
-        c.push('…');
+        let mut c: String = out.chars().take(117).collect();
+        c.push_str("...");
         c
     } else {
         out
@@ -643,6 +1059,10 @@ pub fn burst_line(victims: &[&str], crit_like: bool, seq: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plain(class: Option<&'static str>) -> KillStyle<'static> {
+        KillStyle { weapon: "", class, crit: false, headshot: false }
+    }
 
     #[test]
     fn parses_standard_killfeed_lines() {
@@ -692,29 +1112,95 @@ mod tests {
     }
 
     #[test]
+    fn smg_is_not_sniper_and_classic_is() {
+        assert_eq!(weapon_class("smg"), None);
+        assert_eq!(weapon_class("the_classic"), Some("sniper"));
+        assert_eq!(weapon_class("sniperrifle"), Some("sniper"));
+        assert!(is_headshot_weapon("sniperrifle") && is_headshot_weapon("the_classic") && is_headshot_weapon("tf_projectile_arrow"));
+        assert!(!is_headshot_weapon("smg") && !is_headshot_weapon("scattergun"));
+    }
+
+    #[test]
     fn class_lines_use_the_victim_name() {
         // seq 0 is even -> class pool when a class is known
-        let l = line_for("Bob", Some("sniper"), 0, &[]);
+        let l = line_for("Bob", plain(Some("sniper")), 0, &[]);
         assert!(l.contains("Bob"), "{l}");
         assert!(
-            l.to_lowercase().contains("zigzag")
-                || l.to_lowercase().contains("headshot")
-                || l.to_lowercase().contains("one shot")
-                || l.to_lowercase().contains("sniped")
-                || l.to_lowercase().contains("stood still"),
+            l.to_lowercase().contains("sniped")
+                || l.to_lowercase().contains("scope")
+                || l.to_lowercase().contains("picked off")
+                || l.to_lowercase().contains("click")
+                || l.to_lowercase().contains("ranged")
+                || l.to_lowercase().contains("bodied"),
             "{l}"
         );
+        // body-shot sniper lines must not claim a headshot
+        assert!(!l.to_lowercase().contains("headshot") && !l.to_lowercase().contains("zigzag"), "{l}");
         // odd seq -> generic pool
-        let g = line_for("Bob", Some("sniper"), 1, &[]);
+        let g = line_for("Bob", plain(Some("sniper")), 1, &[]);
         assert!(g.to_lowercase().contains("bob") || NO_VICTIM.iter().any(|t| *t == g.as_str()), "{g}");
+    }
+
+    #[test]
+    fn headshot_lines_only_for_real_headshots() {
+        let hs_style = KillStyle { weapon: "sniperrifle", class: Some("sniper"), crit: true, headshot: true };
+        let hs = line_for("Bob", hs_style, 0, &[]);
+        assert!(
+            hs.to_lowercase().contains("head")
+                || hs.to_lowercase().contains("zigzag")
+                || hs.to_lowercase().contains("one shot")
+                || hs.to_lowercase().contains("domed")
+                || hs.to_lowercase().contains("strafe")
+                || hs.to_lowercase().contains("stood still")
+                || hs.to_lowercase().contains("bell")
+                || hs.to_lowercase().contains("click"),
+            "{hs}"
+        );
+        let body_style = KillStyle { weapon: "sniperrifle", class: Some("sniper"), crit: false, headshot: false };
+        let body = line_for("Bob", body_style, 0, &[]);
+        assert!(!body.to_lowercase().contains("headshot") && !body.to_lowercase().contains("domed") && !body.to_lowercase().contains("zigzag") && !body.to_lowercase().contains("head"), "{body}");
+    }
+
+    #[test]
+    fn crit_lines_for_non_headshot_crits() {
+        let crit_style = KillStyle { weapon: "scattergun", class: Some("scout"), crit: true, headshot: false };
+        let l = line_for("Bob", crit_style, 0, &[]);
+        assert!(l.to_lowercase().contains("crit"), "{l}");
+        let rocket_crit = KillStyle { weapon: "tf_projectile_rocket", class: Some("soldier"), crit: true, headshot: false };
+        let l2 = line_for("Bob", rocket_crit, 0, &[]);
+        assert!(l2.to_lowercase().contains("crit"), "{l2}");
+    }
+
+    #[test]
+    fn weapon_specific_pools() {
+        // market gardener
+        let mg = KillStyle { weapon: "market_gardener", class: Some("soldier"), crit: false, headshot: false };
+        let l = line_for("Bob", mg, 0, &[]);
+        assert!(l.to_lowercase().contains("bob"), "{l}");
+        assert!(weapon_pool("market_gardener").unwrap().iter().any(|t| render(t, "Bob") == l), "{l}");
+        // sentry levels
+        assert!(weapon_pool("obj_sentrygun3").is_some());
+        assert!(weapon_pool("obj_minisentry").is_some());
+        // sticky pipes come before plain pipes (longer token first)
+        assert_eq!(weapon_pool("tf_projectile_pipe_remote").unwrap()[0], "{name} stepped on a sticky.");
+        assert_eq!(weapon_pool("tf_projectile_pipe").unwrap()[0], "{name} found my pipe.");
+        // knife -> backstab lines
+        let kn = KillStyle { weapon: "knife", class: Some("spy"), crit: false, headshot: false };
+        let l = line_for("Bob", kn, 0, &[]);
+        assert!(l.to_lowercase().contains("back") || l.to_lowercase().contains("stab") || l.to_lowercase().contains("knife") || l.to_lowercase().contains("spine") || l.to_lowercase().contains("shank") || l.to_lowercase().contains("spycheck"), "{l}");
+        // pan
+        assert!(weapon_pool("fryingpan").is_some());
+        // unknown weapon falls through to class / generic
+        assert!(weapon_pool("some_unknown_gun").is_none());
     }
 
     #[test]
     fn custom_lines_override_pools() {
         let custom = vec!["get clapped {name}".to_string(), "ez {name}, ez".to_string()];
-        assert_eq!(line_for("Bob", None, 0, &custom), "get clapped Bob");
-        assert_eq!(line_for("Bob", None, 1, &custom), "ez Bob, ez");
-        assert_eq!(line_for("Bob", None, 2, &custom), "get clapped Bob");
+        let st = KillStyle { weapon: "knife", class: Some("spy"), crit: true, headshot: true };
+        assert_eq!(line_for("Bob", st, 0, &custom), "get clapped Bob");
+        assert_eq!(line_for("Bob", st, 1, &custom), "ez Bob, ez");
+        assert_eq!(line_for("Bob", st, 2, &custom), "get clapped Bob");
     }
 
     #[test]
@@ -724,29 +1210,43 @@ mod tests {
 
     #[test]
     fn lines_rotate_and_fill_victim() {
-        let a = line_for("Bob", None, 0, &[]);
+        let a = line_for("Bob", plain(None), 0, &[]);
         assert!(a.contains("Bob"), "{a}");
         let mut seen = std::collections::HashSet::new();
         for i in 0..(WITH_VICTIM.len() + NO_VICTIM.len()) as u64 {
-            let l = line_for("SomeLongVictimNameHere", None, i, &[]);
+            let l = line_for("SomeLongVictimNameHere", plain(None), i, &[]);
             assert!(l.chars().count() <= 100, "too long: {l}");
             seen.insert(l.clone());
         }
         assert!(seen.len() >= 35, "expected varied lines, got {}", seen.len());
         for (cls, pool) in CLASS_LINES {
             for (i, t) in pool.iter().enumerate() {
-                let l = line_for("SomeLongVictimNameHere", Some(cls), (i as u64) * 2, &[]);
+                let st = plain(Some(cls));
+                let l = line_for("SomeLongVictimNameHere", st, (i as u64) * 2, &[]);
                 assert!(l.chars().count() <= 100, "too long: {l}");
                 assert!(render(t, "SomeLongVictimNameHere").chars().count() <= 100, "{t}");
             }
+        }
+        for (_, pool) in WEAPON_LINES {
+            for t in *pool {
+                let l = render(t, "SomeLongVictimNameHere");
+                assert!(l.chars().count() <= 100, "too long: {l}");
+                assert!(l.is_ascii(), "non-ascii template: {l}");
+            }
+        }
+        for t in CRIT_LINES.iter().chain(HEADSHOT_LINES.iter()) {
+            let l = render(t, "SomeLongVictimNameHere");
+            assert!(l.chars().count() <= 100, "too long: {l}");
+            assert!(l.is_ascii(), "non-ascii template: {l}");
         }
     }
 
     #[test]
     fn long_victim_is_shortened() {
-        let l = line_for("A_Very_Long_Player_Name_That_Keeps_Going", None, 0, &[]);
+        let l = line_for("A_Very_Long_Player_Name_That_Keeps_Going", plain(None), 0, &[]);
         assert!(l.chars().count() <= 60, "{l}");
-        assert!(l.contains('…'));
+        assert!(l.contains("..."));
+        assert!(l.is_ascii(), "{l}");
     }
 
     #[test]
@@ -774,7 +1274,6 @@ mod tests {
         let l = burst_line(&many, false, 0);
         assert!(l.contains("+2"), "remainder suffix expected: {l}");
         assert!(l.chars().count() <= 120);
-        // crit pool is only used from 3 kills up; 2 kills with crit uses generic pool
         let two = ["A", "B"];
         let l = burst_line(&two, true, 0);
         assert!(l.contains("2"), "{l}");
@@ -787,7 +1286,50 @@ mod tests {
             for crit in [false, true] {
                 let l = burst_line(&long, crit, seq);
                 assert!(l.chars().count() <= 120, "too long ({}): {l}", l.chars().count());
+                assert!(l.is_ascii(), "non-ascii: {l}");
             }
+        }
+    }
+
+    #[test]
+    fn output_is_pure_ascii_for_unicode_names() {
+        let names = ["☃", "♃", "†bullseyeツ", "бонпари кошмарик", "VERY EVIL CAT!!! [Kikko]", "José Ünïcode"];
+        let styles = [
+            KillStyle { weapon: "market_gardener", class: Some("soldier"), crit: false, headshot: false },
+            KillStyle { weapon: "sniperrifle", class: Some("sniper"), crit: true, headshot: true },
+            KillStyle { weapon: "scattergun", class: Some("scout"), crit: true, headshot: false },
+            KillStyle { weapon: "knife", class: Some("spy"), crit: false, headshot: false },
+            plain(None),
+        ];
+        for nm in names {
+            for st in styles {
+                for seq in 0..40u64 {
+                    let a = line_for(nm, st, seq, &[]);
+                    assert!(a.is_ascii(), "non-ascii output for {nm}: {a}");
+                    assert!(!a.trim().is_empty());
+                }
+            }
+            let b = death_style_render(nm);
+            assert!(b.is_ascii(), "non-ascii death output: {b}");
+        }
+        let l = line_for("VERY EVIL CAT!!! [Kikko]", plain(None), 0, &[]);
+        assert!(l.is_ascii() && l.chars().count() <= 60, "{l}");
+        assert_eq!(ascii_clean("José Ünïcode"), "Jose Unicode");
+        assert_eq!(ascii_clean("♃"), "");
+        assert_eq!(ascii_clean("†bullseyeツ"), "bullseye");
+    }
+
+    fn death_style_render(nm: &str) -> String {
+        let n = ascii_clean(nm);
+        if n.is_empty() { "someone".to_string() } else { n }
+    }
+
+    #[test]
+    fn escaped_unicode_leftovers_removed() {
+        // hmm: zero-width and fullwidth text never makes it into a trash-talk line
+        for nm in ["a\u{200B}b", "ｆｕｌｌｗｉｄｔｈ", "A\u{FEFF}B"] {
+            let l = line_for(nm, plain(None), 0, &[]);
+            assert!(l.is_ascii(), "{l}");
         }
     }
 
