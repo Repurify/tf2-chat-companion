@@ -139,7 +139,7 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub morse_relay: bool,
 
-    // ---- Auto trash talk (+trashtalk / -trashtalk) ----
+    // ---- Auto trash talk (/trashtalk) ----
     /// Send a short trash-talk line when the killfeed shows the local player got a kill.
     #[serde(default)]
     pub trash_talk: bool,

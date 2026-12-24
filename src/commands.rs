@@ -179,33 +179,6 @@ pub fn parse(input: &str) -> Command {
     }
 }
 
-/// Parses the sticky-style trash talk toggles `+trashtalk` / `-trashtalk` (with optional
-/// `-team` / `-party` / `-public` channel suffix). Unlike +ru/+morse this is a lasting
-/// on/off switch, not a per-message mode.
-pub fn parse_trashtalk_signal(input: &str) -> Option<(bool, Option<String>)> {
-    let t = input.trim();
-    let (on, rest) = if let Some(r) = t.strip_prefix('+') {
-        (true, r)
-    } else if let Some(r) = t.strip_prefix('-') {
-        (false, r)
-    } else {
-        return None;
-    };
-    if rest.is_empty() || rest.chars().any(char::is_whitespace) {
-        return None;
-    }
-    let low = rest.to_ascii_lowercase();
-    let (base, channel) = match low.rsplit_once('-') {
-        Some((b, c)) if matches!(c, "team" | "party" | "public") => (b.to_string(), Some(c.to_string())),
-        _ => (low.clone(), None),
-    };
-    if base == "trashtalk" || base == "trash" {
-        Some((on, channel))
-    } else {
-        None
-    }
-}
-
 /// Reference text shown by `/help` and on the Morse / Live Translator pages.
 pub fn help_text() -> String {
     let mut codes: Vec<String> = SUPPORTED_SHORT_COMMANDS
@@ -233,8 +206,8 @@ pub fn help_text() -> String {
          /oldeng <message>   Rewrite the message in medieval English (thou, art, doth) and send it\n\
          /oldeng-team <msg>  Same, to team chat (/oldeng-party for party chat)\n\
          /trashtalk          Toggle auto trash talk: after each kill you get, a short line is sent\n\
-                             to public chat (+trashtalk / -trashtalk also work; add -team or\n\
-                             -party to pick the channel, e.g. +trashtalk-party)\n\
+                             to public chat. /trashtalk on | off, or add -team / -party to\n\
+                             pick the channel (e.g. /trashtalk-team, /trashtalk-party on).\n\
          /encrypt <msg>      Encrypt with your shared key and send the ENC1 token publicly\n\
          /encrypt-team <m>   Same, to team chat (/encrypt-party for party chat)\n\
          /encrypt-<code> <m> Translate to that language first, then encrypt and send the token\n\
@@ -364,14 +337,6 @@ mod tests {
         assert_eq!(parse("/trashtalk-team"), Command::TrashTalk { on: None, channel: Some("team".into()) });
         assert_eq!(parse("/trash-party on"), Command::TrashTalk { on: Some(true), channel: Some("party".into()) });
         assert!(matches!(parse("/trashtalk maybe"), Command::Unknown { .. }));
-        assert_eq!(parse_trashtalk_signal("+trashtalk"), Some((true, None)));
-        assert_eq!(parse_trashtalk_signal("-trashtalk"), Some((false, None)));
-        assert_eq!(parse_trashtalk_signal("+trashtalk-party"), Some((true, Some("party".into()))));
-        assert_eq!(parse_trashtalk_signal("-trashtalk-team"), Some((false, Some("team".into()))));
-        assert_eq!(parse_trashtalk_signal("+trash"), Some((true, None)));
-        assert!(parse_trashtalk_signal("+trashtalk please").is_none());
-        assert!(parse_trashtalk_signal("+rep").is_none());
-        assert!(parse_trashtalk_signal("trashtalk").is_none());
         assert!(help_text().contains("/trashtalk"));
     }
 

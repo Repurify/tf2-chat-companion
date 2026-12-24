@@ -100,7 +100,7 @@ recognised) or in the box under the Translator feed (nothing is echoed into chat
 | `/decode .... . .-.. .-.. ---` | decodes Morse, sends nothing |
 | `/advance <text>` | rewrites in absurdly advanced, pseudo-intellectual wording → public chat (`/advance-team`, `/advance-party` also; offline, no AI) |
 | `/oldeng <text>` | rewrites in medieval English — thou, art, doth, prithee, gramercy (`/oldeng-team`, `/oldeng-party` also; offline) |
-| `/trashtalk` / `+trashtalk` / `-trashtalk` | toggles auto trash talk: when the killfeed shows you got a kill, a short line is posted automatically (public chat default; `+trashtalk-team`, `+trashtalk-party` pick the channel). Built-in lines are generic + class-flavoured from the weapon you used, with `{name}` for the victim; your own lines go in Settings → Trash talk → My lines (one per line, `{name}` works) |
+| `/trashtalk` (`on` / `off`) | auto trash talk: when the killfeed shows you got a kill, a trash-talk line is posted automatically (public chat default; `/trashtalk-team`, `/trashtalk-party` pick the channel). 368 built-in lines: generic + class-flavoured from the weapon you used, with `{name}` for the victim; your own lines go in Settings → Trash talk → My lines (one per line, `{name}` works) |
 | `/encrypt <text>` | encrypts with your shared key and sends the `ENC1.` token (`/encrypt-team`, `/encrypt-party` also) |
 | `/decrypt <ENC1…>` | decrypts a token with your shared key and posts the text to party chat as `[DEC] …` (`-team` / `-public` override) |
 | `/languages` | lists language codes |
@@ -172,7 +172,7 @@ result (`/encrypt-ru hello` → token of «привет»); add a channel suffix
 Channel suffixes on their own also work for every sending command: `/ru`, `/ru-team`,
 `/ru-party`, `/morse`, `/morse-team`, `/morse-party`, `/encrypt`, `/encrypt-team`, `/encrypt-party`,
 `/advance`, `/advance-team`, `/advance-party`, `/oldeng`, `/oldeng-team`, `/oldeng-party`.
-Auto trash talk switches: `+trashtalk` / `-trashtalk` (optionally `-team` / `-party` to pick the channel).
+Auto trash talk: `/trashtalk on` / `/trashtalk off` (optionally `-team` / `-party` to pick the channel).
 
 **Long messages:** if the `ENC1.…` token would not fit in one TF2 chat message (127 chars),
 the text is split and sent as several `ENC1.…` tokens, one per chat line. Each token

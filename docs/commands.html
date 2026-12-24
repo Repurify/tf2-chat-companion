@@ -103,7 +103,7 @@
   <tr><td><code>+auto</code></td><td>Every plain message is auto-detected and translated to your language (Settings → Translate into). Off: <code>-auto</code>.</td></tr>
   <tr><td><code>+advance</code> / <code>+advance-team</code> / <code>+advance-party</code></td><td>Every plain message is rewritten into absurdly advanced, pseudo-intellectual wording. Off: <code>-advance</code>.</td></tr>
   <tr><td><code>+oldeng</code> / <code>+oldeng-team</code> / <code>+oldeng-party</code></td><td>Every plain message is rewritten into medieval English (thou, art, doth). Off: <code>-oldeng</code>.</td></tr>
-  <tr><td><code>+trashtalk</code> / <code>-trashtalk</code></td><td>Toggle <strong>auto trash talk</strong>: when the TF2 killfeed shows you got a kill, a short trash-talk line is posted automatically (public chat by default; <code>+trashtalk-party</code> / <code>+trashtalk-team</code> pick the channel and turn it on). <code>/trashtalk</code> or <code>/trashtalk on|off</code> does the same. One line per kill, 2.5 s cooldown. Lines: built-in generic pool + class-flavoured pool picked from the weapon you got the kill with (scattergun → scout, rocket → soldier, minigun → heavy …); the victim's name fills <code>{name}</code>. Custom lines: Settings → Trash talk → <em>My lines</em> (one per line, <code>{name}</code> supported) replace the built-in pools.</td></tr>
+  <tr><td><code>/trashtalk</code> / <code>/trashtalk on|off</code></td><td><strong>Auto trash talk</strong>: when the TF2 killfeed shows you got a kill, a trash-talk line is posted automatically. <code>/trashtalk</code> toggles it, <code>/trashtalk on</code> / <code>off</code> sets it; <code>/trashtalk-team</code>, <code>/trashtalk-party</code> pick the channel (default public). One line per kill, 2.5 s cooldown. 368 built-in lines: generic pool + class-flavoured pool picked from the weapon you got the kill with (scattergun → scout, rocket → soldier, minigun → heavy …); the victim's name fills <code>{name}</code>. Custom lines: Settings → Trash talk → <em>My lines</em> (one per line, <code>{name}</code> supported) replace the built-in pools.</td></tr>
 </table>
 <p>Slash commands still work while a sticky mode is active. Plain text without a leading <code>/</code> is sent as typed to the configured outgoing channel (or through the active sticky mode).</p>
 
@@ -114,8 +114,8 @@
 /morse SOS HELP                  → ... --- ...   .... . .-.. .--.
 /advance gg                      → a consummate manifestation of sportsmanlike conduct
 /oldeng hello friend thank you   → good morrow good fellow gramercy
-+trashtalk                       → ON: after each of your kills a line like "sit down, victim." goes to public chat
--trashtalk                       → OFF
+/trashtalk on                    → ON: after each of your kills a line like "sit down, victim." goes to public chat
+/trashtalk off                   → OFF
 /encrypt-ru meet at spawn        → ENC1.… token (Russian plaintext)
 +de                               → every message you type is sent in German
 -de                               → back to normal</code></pre>

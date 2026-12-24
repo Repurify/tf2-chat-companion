@@ -1754,9 +1754,6 @@ impl Engine {
                         self.dbg("skipped own chat message starting with / (not a supported command)");
                     }
                 }
-            } else if let Some((on, ch)) = if self.cfg.allow_chat_commands { commands::parse_trashtalk_signal(trimmed) } else { None } {
-                self.dbg(&format!("trash talk toggle from own player in {} chat: {}", m.channel.as_str(), trimmed));
-                self.set_trashtalk(on, ch);
             } else if let Some(spec) = if self.cfg.allow_chat_commands { commands::parse_sticky(trimmed) } else { None } {
                 self.dbg(&format!("sticky toggle from own player in {} chat: {}", m.channel.as_str(), trimmed));
                 self.handle_sticky_toggle(spec);
@@ -2639,11 +2636,11 @@ impl Engine {
         let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
         if on {
             self.set_notice(
-                format!("+trashtalk ON - after every kill you get, a short line is sent to {}. Type -trashtalk to stop.", ch.label()),
+                format!("Trash talk ON - after every kill you get, a short line is sent to {}. Type /trashtalk off to stop.", ch.label()),
                 false,
             );
         } else {
-            self.set_notice("Trash talk OFF (-trashtalk)", false);
+            self.set_notice("Trash talk OFF", false);
         }
         self.dbg(&format!("trash talk {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
     }
