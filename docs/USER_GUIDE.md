@@ -100,7 +100,7 @@ recognised) or in the box under the Translator feed (nothing is echoed into chat
 | `/decode .... . .-.. .-.. ---` | decodes Morse, sends nothing |
 | `/advance <text>` | rewrites in absurdly advanced, pseudo-intellectual wording → public chat (`/advance-team`, `/advance-party` also; offline, no AI) |
 | `/oldeng <text>` | rewrites in medieval English — thou, art, doth, prithee, gramercy (`/oldeng-team`, `/oldeng-party` also; offline) |
-| `/trashtalk` / `+trashtalk` / `-trashtalk` | toggles auto trash talk: when the killfeed shows you got a kill, a short line is posted automatically (public chat default; `+trashtalk-team`, `+trashtalk-party` pick the channel) |
+| `/trashtalk` / `+trashtalk` / `-trashtalk` | toggles auto trash talk: when the killfeed shows you got a kill, a short line is posted automatically (public chat default; `+trashtalk-team`, `+trashtalk-party` pick the channel). Built-in lines are generic + class-flavoured from the weapon you used, with `{name}` for the victim; your own lines go in Settings → Trash talk → My lines (one per line, `{name}` works) |
 | `/encrypt <text>` | encrypts with your shared key and sends the `ENC1.` token (`/encrypt-team`, `/encrypt-party` also) |
 | `/decrypt <ENC1…>` | decrypts a token with your shared key and posts the text to party chat as `[DEC] …` (`-team` / `-public` override) |
 | `/languages` | lists language codes |

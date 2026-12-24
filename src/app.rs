@@ -993,9 +993,17 @@ impl App {
                         }
                     });
             });
+            label_row(ui, "My lines", |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.draft.trash_talk_custom)
+                        .desired_rows(2)
+                        .desired_width(380.0)
+                        .hint_text("optional: your own lines, one per line ({name} = victim) e.g. get clapped {name}"),
+                );
+            });
             ui.horizontal(|ui| {
                 ui.add_space(LABEL_W + 8.0);
-                ui.label(faint("When the killfeed shows you got a kill, posts a short trash-talk line. Toggle in game: +trashtalk / -trashtalk (/trashtalk also toggles; add -team or -party to pick the channel)."));
+                ui.label(faint("When the killfeed shows you got a kill, posts a short trash-talk line. Built-in pools are generic + class-flavoured from the weapon you used; custom lines above replace them and support {name}. Toggle in game: +trashtalk / -trashtalk (/trashtalk also toggles; add -team or -party to pick the channel)."));
             });
 
             ui.add_space(8.0);

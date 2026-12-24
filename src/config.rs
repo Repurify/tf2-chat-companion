@@ -146,6 +146,10 @@ pub struct AppConfig {
     /// Channel trash talk lines go to: "public" (default), "team" or "party".
     #[serde(default = "default_trash_channel")]
     pub trash_talk_channel: String,
+    /// Optional custom trash-talk lines, one per line. `{name}` = victim's name. When empty the
+    /// built-in pools (generic + class-flavoured, picked from the kill weapon) are used.
+    #[serde(default)]
+    pub trash_talk_custom: String,
 
     // ---- Shared-key chat encryption (/encrypt, /decrypt) ----
     /// DPAPI-protected shared passphrase (hex). Never plain text.
@@ -238,6 +242,7 @@ impl Default for AppConfig {
             morse_relay: true,
             trash_talk: false,
             trash_talk_channel: default_trash_channel(),
+            trash_talk_custom: String::new(),
             encryption_key_dpapi: None,
             encrypt_relay: true,
             arabic_fix: true,

@@ -2669,9 +2669,23 @@ impl Engine {
         self.trash_talk_last = Instant::now();
         let seq = self.trash_talk_seq;
         self.trash_talk_seq = seq.wrapping_add(1);
-        let msg = crate::trashtalk::line_for(&k.victim, seq);
+        let class = crate::trashtalk::weapon_class(&k.weapon);
+        let custom: Vec<String> = self
+            .cfg
+            .trash_talk_custom
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let msg = crate::trashtalk::line_for(&k.victim, class, seq, &custom);
         let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
-        self.dbg(&format!("killfeed: you killed {} -> trash talk: {}", k.victim, msg));
+        self.dbg(&format!(
+            "killfeed: you killed {} with {} ({}) -> trash talk: {}",
+            k.victim,
+            k.weapon,
+            class.unwrap_or("generic"),
+            msg
+        ));
         self.send_plain_message(&msg, ch);
     }
 
