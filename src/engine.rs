@@ -2304,17 +2304,23 @@ impl Engine {
                     return;
                 }
                 match lang::detect(&text) {
-                    Some(d) => self.set_notice(
-                        format!(
-                            "Detected: {} ({}) - {:.0}% confidence{}",
-                            d.name,
-                            d.code,
-                            d.confidence * 100.0,
-                            if d.reliable { "" } else { " (uncertain)" }
-                        ),
-                        false,
-                    ),
-                    None => self.set_notice("No language detected (no letters found)", true),
+                    Some(d) => {
+                        self.chat_confirm(&format!("Detected: {} ({})", d.name, d.code), None);
+                        self.set_notice(
+                            format!(
+                                "Detected: {} ({}) - {:.0}% confidence{}",
+                                d.name,
+                                d.code,
+                                d.confidence * 100.0,
+                                if d.reliable { "" } else { " (uncertain)" }
+                            ),
+                            false,
+                        );
+                    }
+                    None => {
+                        self.chat_confirm("No Language Detected", None);
+                        self.set_notice("No language detected (no letters found)", true);
+                    }
                 }
             }
             Command::Morse { text, channel } => match morse::encode(&text) {
@@ -2424,7 +2430,10 @@ impl Engine {
                 self.set_trashtalk(now_on, channel);
             }
             Command::Decode { text } => match morse::decode(&text) {
-                Ok(decoded) => self.set_notice(format!("Decoded: {decoded}"), false),
+                Ok(decoded) => {
+                    self.chat_confirm(&format!("Decoded: {}", preview_of(&decoded, 80)), None);
+                    self.set_notice(format!("Decoded: {decoded}"), false);
+                }
                 Err(e) => self.set_notice(e, true),
             },
             Command::Encrypt { text, channel } => {
@@ -2530,7 +2539,10 @@ impl Engine {
                     .unwrap_or(Channel::Party);
                 self.send_plain_message(&text, ch);
             }
-            Command::Help => self.set_notice(commands::help_text(), false),
+            Command::Help => {
+                self.chat_confirm("Help: see the Commands page in the app", None);
+                self.set_notice(commands::help_text(), false);
+            }
             Command::Unknown { name } => {
                 self.set_notice(
                     format!("Unknown command /{name} - only supported commands are executed; type /help for the list"),
@@ -2591,6 +2603,49 @@ impl Engine {
         }
     }
 
+    /// In-chat confirmation for turning a sticky mode on, e.g. `[Auto Translating To Russian]`.
+    fn sticky_on_text(kind: &commands::StickyKind, target_lang: &str) -> String {
+        match kind {
+            commands::StickyKind::Lang(c) => {
+                let name = lang::lookup(c)
+                    .map(|l| {
+                        let s = l.name.to_string();
+                        let mut it = s.chars();
+                        match it.next() {
+                            Some(f) => f.to_uppercase().collect::<String>() + it.as_str(),
+                            None => String::new(),
+                        }
+                    })
+                    .unwrap_or_else(|| c.to_uppercase());
+                format!("Auto Translating To {name}")
+            }
+            commands::StickyKind::Auto => format!("Auto Translating On ({})", target_lang.to_uppercase()),
+            commands::StickyKind::Morse => "Auto Morse On".to_string(),
+            commands::StickyKind::Encrypt => "Auto Encrypt On".to_string(),
+            commands::StickyKind::Advance => "Auto Advance On".to_string(),
+            commands::StickyKind::OldEng => "Auto Medieval English On".to_string(),
+        }
+    }
+
+    /// In-chat confirmation for turning a sticky mode off, e.g. `[Auto Translating Off]`.
+    fn sticky_off_text(kind: &commands::StickyKind) -> String {
+        match kind {
+            commands::StickyKind::Lang(_) | commands::StickyKind::Auto => "Auto Translating Off".to_string(),
+            commands::StickyKind::Morse => "Auto Morse Off".to_string(),
+            commands::StickyKind::Encrypt => "Auto Encrypt Off".to_string(),
+            commands::StickyKind::Advance => "Auto Advance Off".to_string(),
+            commands::StickyKind::OldEng => "Auto Medieval English Off".to_string(),
+        }
+    }
+
+    /// Posts a short bracketed confirmation line to chat so command results are visible in-game:
+    /// party chat by default (private), or the `-team` / `-public` channel suffix of the command.
+    fn chat_confirm(&mut self, text: &str, channel: Option<&str>) {
+        let ch = channel.and_then(Channel::from_str).unwrap_or(Channel::Party);
+        let line = format!("[{text}]");
+        self.send_plain_message(&line, ch);
+    }
+
     fn handle_sticky_toggle(&mut self, spec: commands::StickySpec) {
         if spec.on {
             let ch = spec
@@ -2609,18 +2664,30 @@ impl Engine {
             };
             let suffix = spec.channel.as_deref().map(|c| format!("-{c}")).unwrap_or_default();
             let stop = format!("-{}{}", spec.kind.token(), suffix);
+            let confirm_ch = spec.channel.clone();
+            let confirm = Self::sticky_on_text(&spec.kind, &self.cfg.target_lang);
+            let token = spec.kind.token().to_string();
             self.sticky = Some(spec);
             self.set_notice(
-                format!("+{}{suffix} ON - every message you type is sent to {ch} as {what}. Type {stop} to stop.", self.sticky.as_ref().map(|x| x.kind.token()).unwrap_or("")),
+                format!("+{token}{suffix} ON - every message you type is sent to {ch} as {what}. Type {stop} to stop."),
                 false,
             );
+            self.dbg(&format!("sticky confirm: [{}]", confirm));
+            self.chat_confirm(&confirm, confirm_ch.as_deref());
         } else {
             match self.sticky.take() {
                 Some(prev) => {
                     let suffix = prev.channel.as_deref().map(|c| format!("-{c}")).unwrap_or_default();
+                    let confirm = Self::sticky_off_text(&prev.kind);
+                    let confirm_ch = spec.channel.clone().or_else(|| prev.channel.clone());
                     self.set_notice(format!("Sticky +{}{suffix} OFF", prev.kind.token()), false);
+                    self.dbg(&format!("sticky confirm: [{}]", confirm));
+                    self.chat_confirm(&confirm, confirm_ch.as_deref());
                 }
-                None => self.set_notice("Sticky mode was not active", false),
+                None => {
+                    self.set_notice("Sticky mode was not active", false);
+                    self.chat_confirm("Auto Mode Already Off", spec.channel.as_deref());
+                }
             }
         }
     }
@@ -2628,6 +2695,7 @@ impl Engine {
     /// Turns auto trash talk on/off (and optionally switches its channel).
     fn set_trashtalk(&mut self, on: bool, channel: Option<String>) {
         self.cfg.trash_talk = on;
+        let confirm_ch = channel.clone();
         if let Some(c) = channel {
             if let Some(ch) = Channel::from_str(&c) {
                 self.cfg.trash_talk_channel = ch.as_str().to_string();
@@ -2643,6 +2711,7 @@ impl Engine {
             self.set_notice("Trash talk OFF", false);
         }
         self.dbg(&format!("trash talk {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
+        self.chat_confirm(if on { "Auto Trash Talk On" } else { "Auto Trash Talk Off" }, confirm_ch.as_deref());
     }
 
     /// Killfeed handler: if the local player got a kill, post a trash-talk line.

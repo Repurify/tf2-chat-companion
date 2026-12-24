@@ -106,6 +106,7 @@
   <tr><td><code>/trashtalk</code> / <code>/trashtalk on|off</code></td><td><strong>Auto trash talk</strong>: when the TF2 killfeed shows you got a kill, a trash-talk line is posted automatically. <code>/trashtalk</code> toggles it, <code>/trashtalk on</code> / <code>off</code> sets it; <code>/trashtalk-team</code>, <code>/trashtalk-party</code> pick the channel (default public). One line per kill, 2.5 s cooldown. 368 built-in lines: generic pool + class-flavoured pool picked from the weapon you got the kill with (scattergun → scout, rocket → soldier, minigun → heavy …); the victim's name fills <code>{name}</code>. Custom lines: Settings → Trash talk → <em>My lines</em> (one per line, <code>{name}</code> supported) replace the built-in pools.</td></tr>
 </table>
 <p>Slash commands still work while a sticky mode is active. Plain text without a leading <code>/</code> is sent as typed to the configured outgoing channel (or through the active sticky mode).</p>
+<p><strong>In-game confirmations:</strong> every toggle posts a short bracketed confirmation in <strong>party chat</strong> so you can see what happened without alt-tabbing: <code>+ru</code> → <code>[Auto Translating To Russian]</code>, <code>-ru</code> → <code>[Auto Translating Off]</code>, <code>+morse</code> → <code>[Auto Morse On]</code>, <code>-morse</code> → <code>[Auto Morse Off]</code>, <code>+encrypt</code> → <code>[Auto Encrypt On]</code>, <code>+advance</code> → <code>[Auto Advance On]</code>, <code>+oldeng</code> → <code>[Auto Medieval English On]</code>, <code>+auto</code> → <code>[Auto Translating On (EN)]</code>, <code>/trashtalk on</code> → <code>[Auto Trash Talk On]</code>, <code>/trashtalk off</code> → <code>[Auto Trash Talk Off]</code>. <code>/detect</code> confirms <code>[Detected: …]</code>, <code>/decode</code> confirms <code>[Decoded: …]</code>, <code>/help</code> confirms <code>[Help: see the Commands page in the app]</code>. Add a <code>-team</code> or <code>-public</code> suffix to a command to send its confirmation to that channel instead of party.</p>
 
 <h2>Examples</h2>
 <pre><code>/ru hello, how are you          → sends the Russian translation publicly
@@ -114,8 +115,10 @@
 /morse SOS HELP                  → ... --- ...   .... . .-.. .--.
 /advance gg                      → a consummate manifestation of sportsmanlike conduct
 /oldeng hello friend thank you   → good morrow good fellow gramercy
-/trashtalk on                    → ON: after each of your kills a line like "sit down, victim." goes to public chat
-/trashtalk off                   → OFF
+/trashtalk on                    → [Auto Trash Talk On] in party chat; after each of your kills a line like "sit down, victim." goes to public chat
+/trashtalk off                   → [Auto Trash Talk Off] in party chat
++ru                              → [Auto Translating To Russian] in party chat
+-ru                              → [Auto Translating Off] in party chat
 /encrypt-ru meet at spawn        → ENC1.… token (Russian plaintext)
 +de                               → every message you type is sent in German
 -de                               → back to normal</code></pre>

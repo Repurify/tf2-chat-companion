@@ -174,6 +174,8 @@ Channel suffixes on their own also work for every sending command: `/ru`, `/ru-t
 `/advance`, `/advance-team`, `/advance-party`, `/oldeng`, `/oldeng-team`, `/oldeng-party`.
 Auto trash talk: `/trashtalk on` / `/trashtalk off` (optionally `-team` / `-party` to pick the channel).
 
+Every toggle posts a short bracketed confirmation in party chat so the state change is visible in game: `+ru` → `[Auto Translating To Russian]`, `-ru` → `[Auto Translating Off]`, `+morse` → `[Auto Morse On]`, `+encrypt` → `[Auto Encrypt On]`, `+advance` → `[Auto Advance On]`, `+oldeng` → `[Auto Medieval English On]`, `+auto` → `[Auto Translating On (EN)]`, `/trashtalk on` → `[Auto Trash Talk On]`, `/trashtalk off` → `[Auto Trash Talk Off]`; `/detect` → `[Detected: …]`, `/decode` → `[Decoded: …]`, `/help` → `[Help: see the Commands page in the app]`. A `-team` / `-public` suffix on the command sends the confirmation there instead of party chat.
+
 **Long messages:** if the `ENC1.…` token would not fit in one TF2 chat message (127 chars),
 the text is split and sent as several `ENC1.…` tokens, one per chat line. Each token
 decrypts on its own and the other app relays each decrypted chunk, so the full message

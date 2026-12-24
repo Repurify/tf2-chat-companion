@@ -779,7 +779,7 @@ impl App {
                 ref_row(ui, cmd, desc);
             }
             ui.add(egui::Label::new(faint(
-                "Only ONE sticky mode at a time: turning on +ru replaces an active +encrypt (last one wins, they do not stack). Type the matching - command to stop.",
+                "Only ONE sticky mode at a time: turning on +ru replaces an active +encrypt (last one wins, they do not stack). Type the matching - command to stop. Every toggle posts a confirmation line in party chat so you can see it in game: +ru → [Auto Translating To Russian], -ru → [Auto Translating Off], +morse → [Auto Morse On], +oldeng → [Auto Medieval English On], /trashtalk on → [Auto Trash Talk On], and so on (add -team or -public to a command to send its confirmation to that channel instead).",
             )).wrap());
             ui.add(egui::Label::new(faint(
                 "Sticky +auto vs +ru:  +ru always outputs Russian, no matter what you type.  +auto always outputs your target language (Settings → Target language, English by default) and detects the source of each message itself - so \"привет, как дела?\" becomes \"Hi, how are you?\" and English text passes through unchanged.  +ru = \"make everything Russian\", +auto = \"make everything English\".",

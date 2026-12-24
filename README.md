@@ -48,10 +48,11 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
    | `/encrypt <text>` | encrypt with the shared key and send the `ENC1.` token (`/encrypt-team`, `/encrypt-party` too); a message too long for one TF2 chat line is split into several `ENC1.` messages, each decryptable on its own |
    | `/encrypt-<code> <text>` | translate into that language first, then encrypt the translation and send the token — channel suffix works too (`/encrypt-ru hello`, `/encrypt-fr-team hello`, `/encrypt-de-party hello`) |
    | `/decrypt <ENC1…>` | decrypt a token and post the text to party chat as `[DEC] …` (`-team` / `-public` override) |
-   | `/languages` / `/help` | reference in-app (nothing is sent) |
+   | `/detect <text>` / `/decode <morse>` | print the result in-app and confirm it to party chat (`[Detected: Spanish (es)]`, `[Decoded: HELLO]`) |
+   | `/languages` / `/help` | `/languages` posts the compact code list to party chat; `/help` confirms `[Help: see the Commands page in the app]` and shows the full reference in-app |
 
    **Sticky mode** — put `+` in front of a command token and every message you type afterwards (TF2 chat or the feed box) is sent that way until you type the matching `-`:
-   `+ru` / `-ru` (every message → Russian, public chat), `+ru-team`, `+ru-party`, `+morse`, `+morse-team`, `+morse-party`, `+encrypt`, `+encrypt-team`, `+advance`, `+advance-team`, `+advance-party`, `+oldeng`, `+oldeng-team`, `+oldeng-party`, `+auto`, any `+<code>`; the top bar shows `STICKY +ru → public` while active. Slash commands still work meanwhile, and ordinary chat like `+rep` or `+1` is not treated as a toggle.
+   `+ru` / `-ru` (every message → Russian, public chat), `+ru-team`, `+ru-party`, `+morse`, `+morse-team`, `+morse-party`, `+encrypt`, `+encrypt-team`, `+advance`, `+advance-team`, `+advance-party`, `+oldeng`, `+oldeng-team`, `+oldeng-party`, `+auto`, any `+<code>`; the top bar shows `STICKY +ru → public` while active. Every toggle also posts a short confirmation in party chat so you can see it in game: `+ru` → `[Auto Translating To Russian]`, `-ru` → `[Auto Translating Off]`, `+morse` → `[Auto Morse On]`, `+encrypt` → `[Auto Encrypt On]`, `+advance` → `[Auto Advance On]`, `+oldeng` → `[Auto Medieval English On]`, `+auto` → `[Auto Translating On (EN)]`, `/trashtalk on` → `[Auto Trash Talk On]`, `/trashtalk off` → `[Auto Trash Talk Off]`; add `-team` / `-public` to a command to send its confirmation to that channel instead. Slash commands still work meanwhile, and ordinary chat like `+rep` or `+1` is not treated as a toggle.
 
    Only explicitly supported commands are recognised; `/exec`, `/rcon_password` and any other chat text are never executed. Unknown slash messages are ignored.
 

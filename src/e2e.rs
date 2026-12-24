@@ -587,12 +587,22 @@ pub fn run() -> i32 {
     let say_before = mock.say_commands().len();
     append_lines(&log_path, &["TestPlayer :  +morse-team"]);
     let sticky_on = wait_until(|| snapshot(&handle).sticky == "+morse \u{2192} team", 6000);
+    let sticky_confirm = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c == "say_team \"[Auto Morse On]\"")
+        },
+        6000,
+    );
     c.check(
-        "own chat line +morse-team enables sticky mode (sends nothing by itself)",
-        sticky_on && mock.say_commands().len() == say_before,
-        format!("sticky={:?} sent={}", snapshot(&handle).sticky, mock.say_commands().len().saturating_sub(say_before)),
+        "own chat line +morse-team enables sticky mode and confirms [Auto Morse On] in team chat",
+        sticky_on && sticky_confirm,
+        format!("sticky={:?} sent={:?}", snapshot(&handle).sticky, mock.say_commands().get(say_before)),
     );
 
+    let say_before = mock.say_commands().len();
     append_lines(&log_path, &["TestPlayer :  sos now"]);
     let sticky_say = wait_until(|| mock.say_commands().len() > say_before, 8000);
     let sticky_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
@@ -616,19 +626,39 @@ pub fn run() -> i32 {
 
     append_lines(&log_path, &["TestPlayer :  -morse-team"]);
     let sticky_off = wait_until(|| snapshot(&handle).sticky.is_empty(), 6000);
+    let off_confirm = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(4)
+                .any(|c| c == "say_team \"[Auto Morse Off]\"")
+        },
+        6000,
+    );
     let say_before = mock.say_commands().len();
     append_lines(&log_path, &["TestPlayer :  just chatting again"]);
     std::thread::sleep(Duration::from_millis(1600));
     c.check(
-        "own chat line -morse-team turns sticky mode off (own chat is skipped again)",
-        sticky_off && mock.say_commands().len() == say_before,
-        format!("sticky={:?} extra={}", snapshot(&handle).sticky, mock.say_commands().len().saturating_sub(say_before)),
+        "own chat line -morse-team turns sticky mode off, confirms [Auto Morse Off], own chat is skipped again",
+        sticky_off && off_confirm && mock.say_commands().len() == say_before,
+        format!("sticky={:?} off_confirm={off_confirm} extra={}", snapshot(&handle).sticky, mock.say_commands().len().saturating_sub(say_before)),
     );
 
     // sticky toggled from the feed compose box
     let say_before = mock.say_commands().len();
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("+encrypt-party".into())));
     let sticky_enc = wait_until(|| snapshot(&handle).sticky == "+encrypt \u{2192} party", 4000);
+    let enc_confirm = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c == "say_party \"[Auto Encrypt On]\"")
+        },
+        4000,
+    );
+    let say_before = mock.say_commands().len();
     append_lines(&log_path, &["TestPlayer :  meet at spawn"]);
     let enc_say = wait_until(|| mock.say_commands().len() > say_before, 8000);
     let enc_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
@@ -637,7 +667,7 @@ pub fn run() -> i32 {
         && crate::crypto::decrypt("e2e-shared-key", enc_tok).map(|p| p == "meet at spawn").unwrap_or(false);
     c.check(
         "sticky +encrypt-party (from the feed box) encrypts own chat messages to party chat",
-        sticky_enc && enc_say && enc_ok,
+        sticky_enc && enc_confirm && enc_say && enc_ok,
         no_progress(&enc_cmd),
     );
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("-encrypt-party".into())));
@@ -709,6 +739,16 @@ pub fn run() -> i32 {
     // (the "sent 2x" bug).
     append_lines(&log_path, &["TestPlayer :  +fr-team"]);
     let sticky_fr = wait_until(|| snapshot(&handle).sticky.starts_with("+fr"), 6000);
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(5)
+                .any(|c| c.starts_with("say_team \"[Auto Translating To French"))
+        },
+        6000,
+    );
     let say_before = mock.say_commands().len();
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/fr-team you speak french?".into())));
     let first_sent = wait_until(|| mock.say_commands().len() > say_before, 12000);
@@ -748,8 +788,21 @@ pub fn run() -> i32 {
     // ---- 8g. Arabic for TF2: outgoing Arabic -> reversed presentation forms -------------
     let say_before = mock.say_commands().len();
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("مرحبا".into())));
-    let ar_sent = wait_until(|| mock.say_commands().len() > say_before, 6000);
-    let ar_cmd = mock.say_commands().get(say_before).cloned().unwrap_or_default();
+    let is_confirm = |c: &str| -> bool {
+        c.starts_with("say_team \"[Auto ") || c.starts_with("say_party \"[Auto ") || c.starts_with("say \"[Auto ")
+            || c.contains("\"[Help: see the Commands page")
+    };
+    let ar_sent = wait_until(
+        || mock.say_commands().iter().skip(say_before).any(|c| !is_confirm(c)),
+        6000,
+    );
+    let ar_cmd = mock
+        .say_commands()
+        .iter()
+        .skip(say_before)
+        .find(|c| !is_confirm(c))
+        .cloned()
+        .unwrap_or_default();
     let ar_fixed_ok = ar_cmd.starts_with("say \"")
         && ar_cmd.contains("\u{FE8E}\u{FE92}\u{FEA3}\u{FEAE}\u{FEE3}");
     c.check(
@@ -783,32 +836,66 @@ pub fn run() -> i32 {
         format!("entry={ar_in} relayed={ar_relayed}"),
     );
 
-    // ---- 9. utility commands never reach the game ------------------------------------
+    // ---- 9. utility commands: result in app, short [..] confirmation in party chat -----
     let say_before = mock.say_commands().len();
-    let mut notices: Vec<String> = Vec::new();
-    let send_and_get_notice = |input: &str| -> String {
-        let seq_before = snapshot(&handle).notice_seq;
-        let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput(input.to_string())));
-        wait_until(|| snapshot(&handle).notice_seq > seq_before, 4000);
-        snapshot(&handle).notice
-    };
-    notices.push(send_and_get_notice("/decode .... . .-.. .-.. ---"));
-    notices.push(send_and_get_notice("/detect hola amigo"));
-    notices.push(send_and_get_notice("/help"));
-    notices.push(send_and_get_notice("/exec quit"));
-    notices.push(send_and_get_notice("/rcon_password hunter2"));
-    std::thread::sleep(Duration::from_millis(300));
-    c.check(
-        "/decode returns HELLO",
-        notices[0].contains("HELLO"),
-        no_progress(&notices[0]),
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/decode .... . .-.. .-.. ---".into())));
+    let dec_conf = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c == "say_party \"[Decoded: HELLO]\"")
+        },
+        5000,
     );
-    c.check("/detect reports Spanish", notices[1].contains("Spanish"), no_progress(&notices[1]));
-    c.check("/help lists commands", notices[2].contains("/morse") && notices[2].contains("/auto"), "");
+    c.check("/decode returns HELLO and confirms [Decoded: HELLO] in party chat", dec_conf, "");
+
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/detect hola amigo".into())));
+    let det_conf = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c.starts_with("say_party \"[Detected: Spanish"))
+        },
+        5000,
+    );
+    c.check("/detect reports Spanish and confirms [Detected: Spanish (es)] in party chat", det_conf, "");
+
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/help".into())));
+    let help_conf = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c.contains("\"[Help: see the Commands page in the app]\""))
+        },
+        5000,
+    );
+    let ht = crate::commands::help_text();
+    c.check(
+        "/help confirms in party chat and the help text lists commands",
+        help_conf && ht.contains("/morse") && ht.contains("/auto") && ht.contains("/trashtalk"),
+        "",
+    );
+
+    std::thread::sleep(Duration::from_millis(600));
+    let say_before_unknown = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/exec quit".into())));
+    std::thread::sleep(Duration::from_millis(250));
+    let exec_notice = snapshot(&handle).notice;
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/rcon_password hunter2".into())));
+    std::thread::sleep(Duration::from_millis(600));
+    let rcon_notice = snapshot(&handle).notice;
+    std::thread::sleep(Duration::from_millis(400));
+    let leak = mock.say_commands().iter().skip(say_before_unknown).any(|c| {
+        let lc = c.to_lowercase();
+        lc.contains("exec") || lc.contains("rcon_password") || lc.contains("hunter2")
+    });
     c.check(
         "unknown /exec and /rcon_password are rejected and never sent",
-        notices[3].contains("Unknown command") && notices[4].contains("Unknown command") && mock.say_commands().len() == say_before,
-        format!("exec='{}' rcon='{}'", no_progress(&notices[3]), no_progress(&notices[4])),
+        exec_notice.contains("Unknown command") && rcon_notice.contains("Unknown command") && !leak,
+        format!("exec='{}' rcon='{}' leak={leak}", no_progress(&exec_notice), no_progress(&rcon_notice)),
     );
 
     // ---- 10. multi-part delivery, arrival order, no interleaving ---------------------
@@ -824,7 +911,14 @@ pub fn run() -> i32 {
     );
     let done = wait_until(|| snapshot(&handle).queue.is_empty() && mock.say_commands().len() > say_before, 25000);
     std::thread::sleep(Duration::from_millis(400));
-    let batch: Vec<String> = mock.say_commands().into_iter().skip(say_before).collect();
+    let batch: Vec<String> = mock
+        .say_commands()
+        .into_iter()
+        .skip(say_before)
+        .filter(|c| {
+            !(c.starts_with("say_team \"[Auto ") || c.starts_with("say_party \"[Auto ") || c.starts_with("say \"[Auto "))
+        })
+        .collect();
     let n_long = batch.iter().take_while(|c| c.contains("[RU] LongPlayer")).count();
     let inner = |c: &str| -> String {
         c.trim_start_matches("say_party \"")
