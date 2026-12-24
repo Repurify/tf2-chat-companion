@@ -995,7 +995,7 @@ impl App {
             });
             ui.add(
                 egui::Label::new(faint(
-                    "When the killfeed shows you got a kill, posts a trash-talk line (368 built-in lines + group pools). 4+ quick kills → one group line naming everyone; 3+ with a crit or one-shot → crit group line; otherwise one line per kill. Flushed 3 s after your last kill and queued, so chat rate limits only delay it. Custom lines above replace the pools ({name} = victim). Toggle in game: /trashtalk on | off (add -team / -party for the channel).",
+                    "When the killfeed shows you got a kill, posts a trash-talk line (368 built-in lines + group pools). 4+ quick kills → one group line naming everyone; 3+ with a crit or one-shot → crit group line; otherwise one line per kill. Group thresholds post immediately; single lines flush 0.9 s after your last kill, queued so chat rate limits only delay them. Custom lines above replace the pools ({name} = victim). Toggle in game: /trashtalk on | off (add -team / -party for the channel).",
                 ))
                 .wrap(),
             );
@@ -1035,7 +1035,7 @@ impl App {
                 ui.add(egui::DragValue::new(&mut self.draft.min_interval_ms).range(300..=10_000).speed(50));
                 ui.label(faint("ms between outgoing messages"));
             });
-            ui.add(egui::Label::new(faint("Milliseconds between outgoing messages - TF2 drops messages sent less than ~1 s apart.")).wrap());
+            ui.add(egui::Label::new(faint("Milliseconds between outgoing messages in public/team chat - TF2 drops messages sent less than ~1 s apart. Party chat has no rate limit: party sends (command confirmations, trash talk, party relays) go out immediately. Anything that does hit the limit waits in the queue and is retried, never dropped.")).wrap());
 
             ui.add_space(8.0);
             ui.separator();

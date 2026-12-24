@@ -1178,7 +1178,7 @@ impl Engine {
         if self.paused || self.interrupted || self.rcon_state != RconState::Connected {
             return;
         }
-        if self.inflight.is_some() || now < self.next_send_at {
+        if self.inflight.is_some() {
             return;
         }
         // Own command replies (priority groups) jump the relay backlog so a `/ru ...` typed in
@@ -1206,7 +1206,15 @@ impl Engine {
             let g = &self.groups[pos];
             (g.id, g.submitted, g.segments[g.submitted].clone(), g.channel)
         };
-        if !self.limiter.allow(&self.cfg) {
+        // Party chat has no server-side chat throttle: send those immediately (command
+        // confirmations, trash talk / death lines, party relays ...). Public and team chat
+        // share TF2's chat rate limit, so they keep the configured minimum gap and the burst
+        // limiter - the queue retries on later ticks until a token is free.
+        let instant = channel == Channel::Party;
+        if !instant && now < self.next_send_at {
+            return;
+        }
+        if !instant && !self.limiter.allow(&self.cfg) {
             return;
         }
         let cmd = build_say_command(channel, &seg, self.cfg.use_quotes);
@@ -1228,8 +1236,10 @@ impl Engine {
                     cmd_prefix: false,
                     at: now,
                 });
-                self.limiter.consume();
-                self.next_send_at = now + Duration::from_millis(self.cfg.min_interval_ms.max(100));
+                if !instant {
+                    self.limiter.consume();
+                    self.next_send_at = now + Duration::from_millis(self.cfg.min_interval_ms.max(100));
+                }
                 self.mark_entry_sending(gid);
                 // Remember what we sent so an echo can never be translated again. Arabic is
                 // sent as reversed presentation forms while the echo is compared after being
@@ -1746,9 +1756,12 @@ impl Engine {
             // consume a rate-limiter token and push the next send out past TF2's minimum gap.
             // Measured on a live listen server: a `say` less than ~1 s after another message is
             // silently dropped, and ~4 messages in a row trigger a ~5 s lockout.
-            self.limiter.consume();
-            let reply_delay = Duration::from_millis(self.cfg.min_interval_ms.max(1000) + 150);
-            self.next_send_at = self.next_send_at.max(Instant::now() + reply_delay);
+            if m.channel != Channel::Party {
+                // Party chat has no throttle; public/team chat do (see pump_send).
+                self.limiter.consume();
+                let reply_delay = Duration::from_millis(self.cfg.min_interval_ms.max(1000) + 150);
+                self.next_send_at = self.next_send_at.max(Instant::now() + reply_delay);
+            }
             let trimmed = m.text.trim();
             if self.cfg.allow_chat_commands && trimmed.starts_with('/') {
                 match commands::parse(trimmed) {
@@ -2722,16 +2735,16 @@ impl Engine {
         self.chat_confirm(if on { "Auto Trash Talk On" } else { "Auto Trash Talk Off" }, confirm_ch.as_deref());
     }
 
-    /// Flushes the pending trash-talk burst once kills stop arriving for 3 s (or when forced
-    /// by a very long burst). 4+ kills in the burst -> one group line naming the victims;
-    /// 3+ kills where at least one was a crit / one-shot -> a crit group line; otherwise one
-    /// line per kill. Messages go into the normal send queue, so a chat rate limit only delays
-    /// them (the queue retries every tick until the limiter allows the next send).
+    /// Flushes the pending trash-talk burst quickly: ~0.9 s after the last kill (or at once
+    /// when the burst hits a group threshold). 4+ kills in the burst -> one group line naming
+    /// the victims; 3+ kills where at least one was a crit / one-shot -> a crit group line;
+    /// otherwise one line per kill. Messages go into the normal send queue, so a chat rate
+    /// limit only delays them (the queue retries every tick until the limiter allows it).
     fn flush_trash_burst(&mut self, now: Instant, force: bool) {
         if self.trash_burst.is_empty() {
             return;
         }
-        if !force && now.duration_since(self.trash_burst_last) < Duration::from_millis(3000) {
+        if !force && now.duration_since(self.trash_burst_last) < Duration::from_millis(900) {
             return;
         }
         let kills = std::mem::take(&mut self.trash_burst);
@@ -2816,7 +2829,11 @@ impl Engine {
                 crit_like,
                 self.trash_burst.len()
             ));
-            if self.trash_burst.len() >= 12 {
+            // Group thresholds post immediately (no extra wait): 4+ kills in the burst, or
+            // 3+ kills with a crit / one-shot in the mix. Otherwise the burst flushes 0.9 s
+            // after the last kill (see flush_trash_burst).
+            let crit_any = self.trash_burst.iter().any(|k| k.crit_like);
+            if self.trash_burst.len() >= 4 || (self.trash_burst.len() >= 3 && crit_any) {
                 self.flush_trash_burst(Instant::now(), true);
             }
             return;
