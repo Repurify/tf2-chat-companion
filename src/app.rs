@@ -836,11 +836,11 @@ impl App {
             ui.label(theme::mono("/encrypt meet at spawn"));
             ui.add(egui::Label::new(faint("encrypts with the shared key and sends an ENC1 token (·-team / -party suffixes work)")).wrap());
             ui.label(theme::mono("/decrypt ENC1.…"));
-            ui.label(faint("decrypts a token you paste and posts [DEC] text to party chat so you see it in-game (…-team / …-public override)"));
+            ui.add(egui::Label::new(faint("decrypts a token you paste and posts [DEC] text to party chat so you see it in-game (…-team / …-public override)")).wrap());
             ui.add_space(4.0);
             ui.add(egui::Label::new(faint("Both people set the same shared key (compare the fingerprint). Encrypted with ChaCha20-Poly1305, key = SHA-256 of the shared key. A token fits one TF2 chat message (about 60 characters). Incoming ENC1 messages with your key are decrypted and shown as [ENC] Name: text.")).wrap());
             ui.add_space(6.0);
-            ui.label(faint("Press Apply (top-right) to save. The key is stored DPAPI-encrypted."));
+            ui.add(egui::Label::new(faint("Press Apply (top-right) to save. The key is stored DPAPI-encrypted.")).wrap());
         });
     }
 
@@ -922,10 +922,7 @@ impl App {
                         let hint = if self.secrets.deepl_key.is_empty() && self.saved.deepl_key_dpapi.is_some() { "saved - type to replace" } else { "paste your DeepL API key" };
                         ui.add(TextEdit::singleline(&mut self.secrets.deepl_key).password(true).desired_width(260.0).hint_text(hint));
                     });
-                    ui.horizontal(|ui| {
-                        ui.add_space(LABEL_W + 8.0);
-                        ui.label(faint("Free keys end with :fx (api-free host); Pro keys use api.deepl.com"));
-                    });
+                    ui.add(egui::Label::new(faint("Free keys end with :fx (api-free host); Pro keys use api.deepl.com")).wrap());
                 }
                 "libretranslate" => {
                     label_row(ui, "API key", |ui| {
@@ -945,10 +942,7 @@ impl App {
                         }
                     });
             });
-            ui.horizontal(|ui| {
-                ui.add_space(LABEL_W + 8.0);
-                ui.label(faint("Your language. Messages in every other language (English included) are translated into this one; lines already in it are skipped."));
-            });
+            ui.add(egui::Label::new(faint("Your language. Messages in every other language (English included) are translated into this one; lines already in it are skipped.")).wrap());
             label_row(ui, "Incoming chat", |ui| {
                 ui.checkbox(&mut self.draft.translate_public, "Public");
                 ui.checkbox(&mut self.draft.translate_team, "Team");
@@ -999,10 +993,12 @@ impl App {
                         .hint_text("optional: your own lines, one per line ({name} = victim) e.g. get clapped {name}"),
                 );
             });
-            ui.horizontal(|ui| {
-                ui.add_space(LABEL_W + 8.0);
-                ui.label(faint("When the killfeed shows you got a kill, posts a trash-talk line. 368 built-in lines + group pools: generic + class-flavoured from the weapon you used; 4+ quick kills → one group line naming everyone, 3+ with a crit or one-shot → crit group line. Flushed 3 s after your last kill, queued so chat rate limits only delay the message. Custom lines above replace the pools and support {name}. Toggle in game: /trashtalk on | off (or just /trashtalk); add -team or -party to pick the channel."));
-            });
+            ui.add(
+                egui::Label::new(faint(
+                    "When the killfeed shows you got a kill, posts a trash-talk line (368 built-in lines + group pools). 4+ quick kills → one group line naming everyone; 3+ with a crit or one-shot → crit group line; otherwise one line per kill. Flushed 3 s after your last kill and queued, so chat rate limits only delay it. Custom lines above replace the pools ({name} = victim). Toggle in game: /trashtalk on | off (add -team / -party for the channel).",
+                ))
+                .wrap(),
+            );
             label_row(ui, "Death say", |ui| {
                 ui.checkbox(&mut self.draft.death_say, "Auto death excuses when I die");
                 egui::ComboBox::from_id_salt("death_say_channel")
@@ -1022,10 +1018,12 @@ impl App {
                         .hint_text("optional: your own excuses, one per line ({name} = killer, {weapon})"),
                 );
             });
-            ui.horizontal(|ui| {
-                ui.add_space(LABEL_W + 8.0);
-                ui.label(faint("When the killfeed shows you died, posts a creative excuse (185 built-in lines) naming the killer as {name}, with the killing weapon as {weapon}. Toggle in game: /deathsay on | off (or just /deathsay); add -team or -party to pick the channel."));
-            });
+            ui.add(
+                egui::Label::new(faint(
+                    "When the killfeed shows you died, posts a creative excuse (185 built-in lines) naming the killer as {name}, with the killing weapon as {weapon}. Toggle in game: /deathsay on | off (add -team / -party for the channel).",
+                ))
+                .wrap(),
+            );
 
             ui.add_space(8.0);
             ui.separator();
@@ -1035,8 +1033,9 @@ impl App {
             ui.add(egui::Label::new(faint("Or type /commands (e.g. /ru Hello) in the box under the Translator feed - nothing is echoed into chat that way.")).wrap());
             label_row(ui, "Min gap", |ui| {
                 ui.add(egui::DragValue::new(&mut self.draft.min_interval_ms).range(300..=10_000).speed(50));
-                ui.label(faint("ms between outgoing messages (TF2 drops messages sent < ~1 s apart)"));
+                ui.label(faint("ms between outgoing messages"));
             });
+            ui.add(egui::Label::new(faint("Milliseconds between outgoing messages - TF2 drops messages sent less than ~1 s apart.")).wrap());
 
             ui.add_space(8.0);
             ui.separator();
