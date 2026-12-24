@@ -213,9 +213,23 @@ pub fn parse_chat_line(line: &str) -> Option<ChatMessage> {
     }
     // Strip the single space TF2 puts between prefix tags and the name.
     let rest = rest.strip_prefix(' ').unwrap_or(rest);
-    let sep = rest.find(" :  ")?;
+    // TF2 itself prints `Name :  text` (two spaces), but some community servers / plugins echo
+    // chat as `Name : text` (one space). Accept both: the double-space form first, then the
+    // single-space form - which must have exactly one space before the colon too, so console
+    // `key  : value` rows never match.
+    let (sep, sep_len) = if let Some(i) = rest.find(" :  ") {
+        (i, 4)
+    } else if let Some(i) = rest.find(" : ") {
+        if i > 0 && !rest[..i].ends_with(' ') {
+            (i, 3)
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
     let player = rest[..sep].trim();
-    let text = strip_zero_width(rest[sep + 4..].trim());
+    let text = strip_zero_width(rest[sep + sep_len..].trim());
     if player.is_empty() || text.is_empty() {
         return None;
     }
@@ -225,10 +239,14 @@ pub fn parse_chat_line(line: &str) -> Option<ChatMessage> {
     if player.starts_with('#') || player.contains('\t') {
         return None;
     }
-    // Console status / server output lines never carry the double-space separator, but guard
-    // against `key :  value`-style lines from other engine messages anyway.
+    // Server status / info rows (`key : value`, e.g. from `status`) must never be chat.
     let lower_name = player.to_ascii_lowercase();
-    if lower_name.starts_with("account")
+    if matches!(
+        lower_name.as_str(),
+        "account" | "map" | "tags" | "players" | "edicts" | "version" | "steamid" | "hostname"
+            | "udp/ip" | "ip" | "port" | "protocol" | "cpu" | "frames" | "spawns" | "gametime"
+            | "network" | "server" | "sv_" | "tags" | "deathmatch" | "coop"
+    ) || lower_name.starts_with("account")
         || lower_name.starts_with("map")
         || lower_name.starts_with("tags")
         || lower_name.starts_with("players")
@@ -250,6 +268,45 @@ pub fn parse_chat_line(line: &str) -> Option<ChatMessage> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn single_space_chat_lines_are_parsed() {
+        // community server / plugin format: one space around the colon
+        let m = parse_chat_line("ragad.rgm1 : ha").unwrap();
+        assert_eq!(m.player, "ragad.rgm1");
+        assert_eq!(m.text, "ha");
+        assert_eq!(m.channel, Channel::Public);
+
+        let m = parse_chat_line("(TEAM) PlayerOne : /trashtalk").unwrap();
+        assert_eq!(m.player, "PlayerOne");
+        assert_eq!(m.text, "/trashtalk");
+        assert_eq!(m.channel, Channel::Team);
+
+        let m = parse_chat_line("*DEAD* (TEAM) Some Guy :  hello there").unwrap();
+        assert_eq!(m.player, "Some Guy");
+        assert_eq!(m.text, "hello there");
+        assert_eq!(m.channel, Channel::Team);
+        assert!(m.dead);
+    }
+
+    #[test]
+    fn status_rows_are_never_chat() {
+        for l in [
+            "udp/ip  : 193.221.192.10:27015  (public ip: 193.221.192.10)",
+            "version : 11365273/24 11365273 secure",
+            "steamid : [G:1:5944] (85568392920045368)",
+            "account : not logged in  (No account specified)",
+            "map     : plr_hightower at: 0 x, 0 y, 0 z",
+            "tags    : ,10x,fast,high,hightower",
+            "players : 14 humans, 0 bots (24 max)",
+            "edicts  : 864 used of 2048 max",
+            "#    129 \"Uncle Ted\"         [U:1:838539406]     00:03:45    63    0 active",
+        ] {
+            assert!(parse_chat_line(l).is_none(), "should not parse: {l}");
+        }
+    }
+
     use super::*;
 
     #[test]

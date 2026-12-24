@@ -61,6 +61,7 @@ pub fn spawn(path: PathBuf, start_at_end: bool, tx: Sender<MonitorEvent>) -> Arc
     std::thread::Builder::new()
         .name("console-monitor".into())
         .spawn(move || {
+            crate::sys::lower_current_thread_priority();
             let mut status = MonitorStatus {
                 running: true,
                 path: path.to_string_lossy().to_string(),

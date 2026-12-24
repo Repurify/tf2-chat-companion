@@ -290,7 +290,9 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         let svc = svc.clone();
         let _ = std::thread::Builder::new()
             .name(format!("translate-{i}"))
-            .spawn(move || loop {
+            .spawn(move || {
+                crate::sys::lower_current_thread_priority();
+                loop {
                 let job = {
                     let guard = match rx.lock() {
                         Ok(g) => g,
@@ -367,6 +369,7 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
                 if tx.send(EngineMsg::Translated { id: job.id, result }).is_err() {
                     break;
                 }
+                }
             });
     }
 
@@ -433,7 +436,10 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         last_compact: Instant::now(),
         sticky: None,
     };
-    let _ = std::thread::Builder::new().name("engine".into()).spawn(move || engine.run(engine_rx));
+    let _ = std::thread::Builder::new().name("engine".into()).spawn(move || {
+        crate::sys::lower_current_thread_priority();
+        engine.run(engine_rx);
+    });
 
     EngineHandle { tx: engine_tx, shared, entries: entry_rx }
 }
@@ -955,6 +961,7 @@ impl Engine {
         let (mtx, mrx) = mpsc::channel::<MonitorEvent>();
         let engine_tx = self.self_tx.clone();
         let _ = std::thread::Builder::new().name("monitor-bridge".into()).spawn(move || {
+            crate::sys::lower_current_thread_priority();
             while let Ok(ev) = mrx.recv() {
                 if engine_tx.send(EngineMsg::Monitor(ev)).is_err() {
                     break;
@@ -999,9 +1006,11 @@ impl Engine {
         let tx = self.self_tx.clone();
         let rcon_arc = self.rcon.clone();
         let _ = std::thread::Builder::new().name("rcon-connect".into()).spawn(move || {
+            crate::sys::lower_current_thread_priority();
             let (ev_tx, ev_rx) = mpsc::channel::<RconEvent>();
             let fwd_tx = tx.clone();
             let _ = std::thread::Builder::new().name("rcon-events".into()).spawn(move || {
+                crate::sys::lower_current_thread_priority();
                 while let Ok(ev) = ev_rx.recv() {
                     if fwd_tx.send(EngineMsg::Rcon(ev)).is_err() {
                         break;
@@ -1714,6 +1723,7 @@ impl Engine {
         let sid = steam_id.to_string();
         let tx = self.self_tx.clone();
         let _ = std::thread::Builder::new().name("steam-name".into()).spawn(move || {
+            crate::sys::lower_current_thread_priority();
             let name = fetch_steam_name(&sid);
             let _ = tx.send(EngineMsg::NameResolved { steam_id: sid, name });
         });

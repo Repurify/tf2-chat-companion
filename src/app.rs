@@ -51,6 +51,9 @@ struct SecretsDraft {
 }
 
 pub fn run() -> eframe::Result<()> {
+    // Keep the companion app a background citizen so TF2 (foreground game) keeps its CPU/GPU
+    // scheduling priority: below-normal process class + Windows EcoQoS.
+    crate::sys::tune_process_for_background();
     let cfg = AppConfig::load();
     let mut vb = egui::ViewportBuilder::default()
         .with_title("TF2 Chat Companion")
@@ -364,6 +367,16 @@ impl App {
         self.drain_engine();
         self.poll_rcon_test();
         self.poll_updater(ctx);
+        // Minimized: skip drawing entirely and barely wake up (the engine keeps running in its
+        // own threads) - no GPU frames behind the game.
+        let (minimized, focused) = ctx.input(|i| {
+            let vp = i.viewport();
+            (vp.minimized.unwrap_or(false), vp.focused.unwrap_or(true))
+        });
+        if minimized {
+            ctx.request_repaint_after(Duration::from_millis(1500));
+            return;
+        }
         let panel_fill = PANEL;
         let page_fill = BG;
         let bar_fill = Color32::from_rgb(0x14, 0x16, 0x1A);
@@ -506,7 +519,9 @@ impl App {
                 }
             }
         }
-        ctx.request_repaint_after(Duration::from_millis(150));
+        // Repaint pacing: fast while the window is in the foreground; slow when it is unfocused
+        // in the background so it does not steal GPU time / frame pacing from TF2.
+        ctx.request_repaint_after(Duration::from_millis(if focused { 150 } else { 750 }));
     }
 
     // =========================================================================================
