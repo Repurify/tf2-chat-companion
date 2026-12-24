@@ -100,6 +100,8 @@ pub enum Command {
     Advance { text: String, channel: Option<String> },
     /// `/oldeng text`, `/oldeng-party text`, ... - rewrite into medieval English.
     OldEng { text: String, channel: Option<String> },
+    /// `/trashtalk [on|off]`, `/trashtalk-team` - toggle auto trash talk after own kills.
+    TrashTalk { on: Option<bool>, channel: Option<String> },
     /// `/decode ....` - decode Morse locally, send nothing.
     Decode { text: String },
     /// `/encrypt text` - encrypt with the shared key and send the ENC1 token to the channel.
@@ -149,6 +151,12 @@ pub fn parse(input: &str) -> Command {
         "morse" => Command::Morse { text, channel },
         "advance" => Command::Advance { text, channel },
         "oldeng" | "medieval" => Command::OldEng { text, channel },
+        "trashtalk" | "trash" => match text.trim().to_ascii_lowercase().as_str() {
+            "" | "toggle" => Command::TrashTalk { on: None, channel },
+            "on" | "1" | "true" | "enable" | "start" => Command::TrashTalk { on: Some(true), channel },
+            "off" | "0" | "false" | "disable" | "stop" => Command::TrashTalk { on: Some(false), channel },
+            _ => Command::Unknown { name: head.to_string() },
+        },
         "encrypt" => Command::Encrypt { text, channel },
         "detect" if channel.is_none() => Command::Detect { text },
         "decode" if channel.is_none() => Command::Decode { text },
@@ -168,6 +176,33 @@ pub fn parse(input: &str) -> Command {
                 Command::Unknown { name: head.to_string() }
             }
         }
+    }
+}
+
+/// Parses the sticky-style trash talk toggles `+trashtalk` / `-trashtalk` (with optional
+/// `-team` / `-party` / `-public` channel suffix). Unlike +ru/+morse this is a lasting
+/// on/off switch, not a per-message mode.
+pub fn parse_trashtalk_signal(input: &str) -> Option<(bool, Option<String>)> {
+    let t = input.trim();
+    let (on, rest) = if let Some(r) = t.strip_prefix('+') {
+        (true, r)
+    } else if let Some(r) = t.strip_prefix('-') {
+        (false, r)
+    } else {
+        return None;
+    };
+    if rest.is_empty() || rest.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let low = rest.to_ascii_lowercase();
+    let (base, channel) = match low.rsplit_once('-') {
+        Some((b, c)) if matches!(c, "team" | "party" | "public") => (b.to_string(), Some(c.to_string())),
+        _ => (low.clone(), None),
+    };
+    if base == "trashtalk" || base == "trash" {
+        Some((on, channel))
+    } else {
+        None
     }
 }
 
@@ -197,6 +232,9 @@ pub fn help_text() -> String {
          /advance-team <msg> Same, to team chat (/advance-party for party chat)\n\
          /oldeng <message>   Rewrite the message in medieval English (thou, art, doth) and send it\n\
          /oldeng-team <msg>  Same, to team chat (/oldeng-party for party chat)\n\
+         /trashtalk          Toggle auto trash talk: after each kill you get, a short line is sent\n\
+                             to public chat (+trashtalk / -trashtalk also work; add -team or\n\
+                             -party to pick the channel, e.g. +trashtalk-party)\n\
          /encrypt <msg>      Encrypt with your shared key and send the ENC1 token publicly\n\
          /encrypt-team <m>   Same, to team chat (/encrypt-party for party chat)\n\
          /encrypt-<code> <m> Translate to that language first, then encrypt and send the token\n\
@@ -316,6 +354,25 @@ mod tests {
         assert_eq!(off.channel.as_deref(), Some("team"));
         assert!(help_text().contains("/oldeng"));
         assert!(help_text().contains("+oldeng"));
+    }
+
+    #[test]
+    fn parses_trashtalk_toggle() {
+        assert_eq!(parse("/trashtalk"), Command::TrashTalk { on: None, channel: None });
+        assert_eq!(parse("/trashtalk on"), Command::TrashTalk { on: Some(true), channel: None });
+        assert_eq!(parse("/trashtalk off"), Command::TrashTalk { on: Some(false), channel: None });
+        assert_eq!(parse("/trashtalk-team"), Command::TrashTalk { on: None, channel: Some("team".into()) });
+        assert_eq!(parse("/trash-party on"), Command::TrashTalk { on: Some(true), channel: Some("party".into()) });
+        assert!(matches!(parse("/trashtalk maybe"), Command::Unknown { .. }));
+        assert_eq!(parse_trashtalk_signal("+trashtalk"), Some((true, None)));
+        assert_eq!(parse_trashtalk_signal("-trashtalk"), Some((false, None)));
+        assert_eq!(parse_trashtalk_signal("+trashtalk-party"), Some((true, Some("party".into()))));
+        assert_eq!(parse_trashtalk_signal("-trashtalk-team"), Some((false, Some("team".into()))));
+        assert_eq!(parse_trashtalk_signal("+trash"), Some((true, None)));
+        assert!(parse_trashtalk_signal("+trashtalk please").is_none());
+        assert!(parse_trashtalk_signal("+rep").is_none());
+        assert!(parse_trashtalk_signal("trashtalk").is_none());
+        assert!(help_text().contains("/trashtalk"));
     }
 
     #[test]

@@ -38,6 +38,10 @@ fn default_relay_channel() -> String {
 fn default_out_channel() -> String {
     "public".to_string()
 }
+fn default_trash_channel() -> String {
+    "public".to_string()
+}
+
 fn default_libretranslate() -> String {
     "http://127.0.0.1:5000".to_string()
 }
@@ -135,6 +139,14 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub morse_relay: bool,
 
+    // ---- Auto trash talk (+trashtalk / -trashtalk) ----
+    /// Send a short trash-talk line when the killfeed shows the local player got a kill.
+    #[serde(default)]
+    pub trash_talk: bool,
+    /// Channel trash talk lines go to: "public" (default), "team" or "party".
+    #[serde(default = "default_trash_channel")]
+    pub trash_talk_channel: String,
+
     // ---- Shared-key chat encryption (/encrypt, /decrypt) ----
     /// DPAPI-protected shared passphrase (hex). Never plain text.
     #[serde(default)]
@@ -224,6 +236,8 @@ impl Default for AppConfig {
             allow_chat_commands: true,
             morse_auto: true,
             morse_relay: true,
+            trash_talk: false,
+            trash_talk_channel: default_trash_channel(),
             encryption_key_dpapi: None,
             encrypt_relay: true,
             arabic_fix: true,

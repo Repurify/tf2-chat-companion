@@ -22,5 +22,6 @@ pub mod ru_words;
 pub mod segment;
 pub mod selftest;
 pub mod theme;
+pub mod trashtalk;
 pub mod translate;
 pub mod updater;

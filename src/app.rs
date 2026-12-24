@@ -724,6 +724,7 @@ impl App {
                 ("/morse <message>", "Convert to International Morse code and send it publicly"),
                 ("/advance <message>", "Rewrite the message in absurdly advanced, pseudo-intellectual wording (offline rewriter, no AI) and send it publicly - e.g. /advance gg → a consummate manifestation of sportsmanlike conduct"),
                 ("/oldeng <message>", "Rewrite the message in medieval English (thou, art, doth, prithee, gramercy) and send it publicly - e.g. /oldeng hello friend → good morrow, good fellow"),
+                ("/trashtalk", "Toggle auto trash talk: after each kill you get (read from the TF2 killfeed), a short trash-talk line is sent to public chat. +trashtalk / -trashtalk also work; add -team or -party to pick the channel (e.g. +trashtalk-party)"),
                 ("/decode <morse>", "Decode Morse code and show the text (nothing is sent)"),
                 ("/encrypt <message>", "Encrypt with your shared key and send an ENC1 token. If the token is too long for one TF2 chat line it is split into two or more ENC1 tokens (one chat message each) — every token decrypts on its own"),
                 ("/encrypt-<code> <msg>", "Translate <msg> into that language FIRST, then encrypt the translation and send the ENC1 token. e.g. /encrypt-ru hello → token of «привет». Channel suffix works too: /encrypt-fr-team …"),
@@ -980,6 +981,21 @@ impl App {
             label_row(ui, "Morse", |ui| {
                 ui.checkbox(&mut self.draft.morse_auto, "Decode incoming Morse");
                 ui.checkbox(&mut self.draft.morse_relay, "Relay decoded Morse");
+            });
+            label_row(ui, "Trash talk", |ui| {
+                ui.checkbox(&mut self.draft.trash_talk, "Auto trash talk after my kills");
+                egui::ComboBox::from_id_salt("trash_channel")
+                    .width(110.0)
+                    .selected_text(self.draft.trash_talk_channel.clone())
+                    .show_ui(ui, |ui| {
+                        for c in ["public", "team", "party"] {
+                            ui.selectable_value(&mut self.draft.trash_talk_channel, c.to_string(), c);
+                        }
+                    });
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(LABEL_W + 8.0);
+                ui.label(faint("When the killfeed shows you got a kill, posts a short trash-talk line. Toggle in game: +trashtalk / -trashtalk (/trashtalk also toggles; add -team or -party to pick the channel)."));
             });
 
             ui.add_space(8.0);

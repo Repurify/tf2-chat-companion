@@ -402,6 +402,8 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         pending_names: Vec::new(),
         name_lookups_inflight: HashSet::new(),
         prio_entries: HashSet::new(),
+        trash_talk_seq: 0,
+        trash_talk_last: Instant::now() - Duration::from_secs(60),
         own_steam_id: None,
         status_query_id: None,
         status_query_at: Instant::now(),
@@ -678,6 +680,9 @@ struct Engine {
     name_lookups_inflight: HashSet<String>,
     /// History entry ids of own command replies queued with priority.
     prio_entries: HashSet<u64>,
+    /// Auto trash talk: rotation counter and last-sent time (killfeed).
+    trash_talk_seq: u64,
+    trash_talk_last: Instant,
     /// The local player's own SteamID3, once learned from an own party-chat echo or by
     /// matching the resolved name against the `name` cvar.
     own_steam_id: Option<String>,
@@ -1517,6 +1522,10 @@ impl Engine {
         }
         if let Some(m) = chat::parse_chat_line(line) {
             self.on_chat(m);
+        } else {
+            // Not a chat line: the TF2 killfeed also prints to console.log
+            // ("Killer killed Victim with weapon. (crit)") - feed it to auto trash talk.
+            self.on_killfeed(status_line);
         }
     }
 
@@ -1736,6 +1745,7 @@ impl Engine {
                     | Command::Languages { .. }
                     | Command::Advance { .. }
                     | Command::OldEng { .. }
+                    | Command::TrashTalk { .. }
                     | Command::Help => {
                         self.dbg(&format!("chat command from own player in {} chat: {}", m.channel.as_str(), trimmed));
                         self.on_user_input(trimmed);
@@ -1744,6 +1754,9 @@ impl Engine {
                         self.dbg("skipped own chat message starting with / (not a supported command)");
                     }
                 }
+            } else if let Some((on, ch)) = if self.cfg.allow_chat_commands { commands::parse_trashtalk_signal(trimmed) } else { None } {
+                self.dbg(&format!("trash talk toggle from own player in {} chat: {}", m.channel.as_str(), trimmed));
+                self.set_trashtalk(on, ch);
             } else if let Some(spec) = if self.cfg.allow_chat_commands { commands::parse_sticky(trimmed) } else { None } {
                 self.dbg(&format!("sticky toggle from own player in {} chat: {}", m.channel.as_str(), trimmed));
                 self.handle_sticky_toggle(spec);
@@ -2409,6 +2422,10 @@ impl Engine {
                 self.attach_segments(id, ch, plan.segments, preview_of(&out_text, 60));
                 self.set_notice(format!("Medieval → {}: {}", ch.label(), preview_of(&out_text, 80)), false);
             }
+            Command::TrashTalk { on, channel } => {
+                let now_on = on.unwrap_or(!self.cfg.trash_talk);
+                self.set_trashtalk(now_on, channel);
+            }
             Command::Decode { text } => match morse::decode(&text) {
                 Ok(decoded) => self.set_notice(format!("Decoded: {decoded}"), false),
                 Err(e) => self.set_notice(e, true),
@@ -2609,6 +2626,53 @@ impl Engine {
                 None => self.set_notice("Sticky mode was not active", false),
             }
         }
+    }
+
+    /// Turns auto trash talk on/off (and optionally switches its channel).
+    fn set_trashtalk(&mut self, on: bool, channel: Option<String>) {
+        self.cfg.trash_talk = on;
+        if let Some(c) = channel {
+            if let Some(ch) = Channel::from_str(&c) {
+                self.cfg.trash_talk_channel = ch.as_str().to_string();
+            }
+        }
+        let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+        if on {
+            self.set_notice(
+                format!("+trashtalk ON - after every kill you get, a short line is sent to {}. Type -trashtalk to stop.", ch.label()),
+                false,
+            );
+        } else {
+            self.set_notice("Trash talk OFF (-trashtalk)", false);
+        }
+        self.dbg(&format!("trash talk {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
+    }
+
+    /// Killfeed handler: if the local player got a kill, post a trash-talk line.
+    fn on_killfeed(&mut self, line: &str) {
+        if !self.cfg.trash_talk || self.own_name.trim().is_empty() {
+            return;
+        }
+        let Some(k) = crate::trashtalk::parse_kill(line) else {
+            return;
+        };
+        if !same_player_name(&k.killer, &self.own_name) {
+            return;
+        }
+        if same_player_name(&k.victim, &self.own_name) {
+            return;
+        }
+        // Multi-kills arrive within a second or two: one line per ~2.5 s at most.
+        if self.trash_talk_last.elapsed() < Duration::from_millis(2500) {
+            return;
+        }
+        self.trash_talk_last = Instant::now();
+        let seq = self.trash_talk_seq;
+        self.trash_talk_seq = seq.wrapping_add(1);
+        let msg = crate::trashtalk::line_for(&k.victim, seq);
+        let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+        self.dbg(&format!("killfeed: you killed {} -> trash talk: {}", k.victim, msg));
+        self.send_plain_message(&msg, ch);
     }
 
     /// Sends `text` through the active sticky mode (if any). Returns true when handled.
