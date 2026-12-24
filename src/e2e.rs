@@ -875,7 +875,7 @@ pub fn run() -> i32 {
     let ht = crate::commands::help_text();
     c.check(
         "/help confirms in party chat and the help text lists commands",
-        help_conf && ht.contains("/morse") && ht.contains("/auto") && ht.contains("/trashtalk"),
+        help_conf && ht.contains("/morse") && !ht.contains("/auto") && ht.contains("/trashtalk") && ht.contains("/oldeng"),
         "",
     );
 

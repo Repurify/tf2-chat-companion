@@ -17,13 +17,12 @@ pub fn parse_channel_suffix(suffix: &str) -> Option<&'static str> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Sticky mode ("+ru", "+ru-team", "-ru", "+morse", "+encrypt", "+auto", ...)
+// Sticky mode ("+ru", "+ru-team", "-ru", "+morse", "+encrypt", ...)
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StickyKind {
     Lang(String),
-    Auto,
     Morse,
     Encrypt,
     Advance,
@@ -31,11 +30,10 @@ pub enum StickyKind {
 }
 
 impl StickyKind {
-    /// Token without the sign, e.g. `ru`, `auto`, `morse`, `encrypt`.
+    /// Token without the sign, e.g. `ru`, `morse`, `encrypt`.
     pub fn token(&self) -> &str {
         match self {
             StickyKind::Lang(c) => c.as_str(),
-            StickyKind::Auto => "auto",
             StickyKind::Morse => "morse",
             StickyKind::Encrypt => "encrypt",
             StickyKind::Advance => "advance",
@@ -44,7 +42,7 @@ impl StickyKind {
     }
 }
 
-/// `+ru`, `+ru-team`, `-morse`, `+encrypt-party`, `+auto`, ...
+/// `+ru`, `+ru-team`, `-morse`, `+encrypt-party`, ...
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StickySpec {
     pub kind: StickyKind,
@@ -75,7 +73,6 @@ pub fn parse_sticky(input: &str) -> Option<StickySpec> {
         _ => (low.clone(), None),
     };
     let kind = match base.as_str() {
-        "auto" => StickyKind::Auto,
         "morse" => StickyKind::Morse,
         "encrypt" => StickyKind::Encrypt,
         "advance" => StickyKind::Advance,
@@ -90,8 +87,6 @@ pub fn parse_sticky(input: &str) -> Option<StickySpec> {
 pub enum Command {
     /// `/ru text`, `/fr-team text`, ... - translate to that language and send to the channel.
     Lang { code: String, text: String, channel: Option<String> },
-    /// `/auto text` - detect the source language, translate into the configured target language.
-    Auto { text: String, channel: Option<String> },
     /// `/detect text` - show the detected language, send nothing.
     Detect { text: String },
     /// `/morse text`, `/morse-team text`, ... - encode text to Morse and send it.
@@ -147,7 +142,6 @@ pub fn parse(input: &str) -> Command {
         None => (name.clone(), None),
     };
     match base.as_str() {
-        "auto" => Command::Auto { text, channel },
         "morse" => Command::Morse { text, channel },
         "advance" => Command::Advance { text, channel },
         "oldeng" | "medieval" => Command::OldEng { text, channel },
@@ -196,7 +190,6 @@ pub fn help_text() -> String {
          ----------------------------------------\n\
          /<code> <message>   Translate <message> into that language and send it to public chat\n\
          /<code>-team <msg>  Same, but send the translation to team chat (/<code>-party for party chat)\n\
-         /auto <message>     Detect the source language and translate into the configured target\n\
          /detect <message>   Show the detected language (nothing is sent)\n\
          /morse <message>    Convert to Morse code and send publicly\n\
          /morse-team <msg>   Convert to Morse and send to team chat (/morse-party for party chat)\n\
@@ -215,9 +208,9 @@ pub fn help_text() -> String {
          /decrypt <ENC1...>  Decrypt an ENC1 token and post the text to party chat as [DEC] text\n\
          /languages          List available language codes (party chat; /languages-team, /languages-public)\n\
          /help               Show this reference\n\
-         Sticky mode: type +ru (or +ru-team / +ru-party, +morse, +morse-team, +encrypt, +auto,\n\
+         Sticky mode: type +ru (or +ru-team / +ru-party, +morse, +morse-team, +encrypt,\n\
          +advance, +oldeng, any /<code>) once, then every message you type is sent that way\n\
-         until you type -ru (or the matching -morse / -encrypt / -auto / -advance / -oldeng\n\
+         until you type -ru (or the matching -morse / -encrypt / -advance / -oldeng\n\
          ...). Slash commands\n\
          still work meanwhile.\n\
          Text without a slash is sent as typed to the configured outgoing channel.\n\n\
@@ -288,7 +281,6 @@ mod tests {
         assert_eq!(parse("/morse-public hello"), Command::Morse { text: "hello".into(), channel: Some("public".into()) });
         assert_eq!(parse("/ru-team hello there"), Command::Lang { code: "ru".into(), text: "hello there".into(), channel: Some("team".into()) });
         assert_eq!(parse("/fr-party bonjour"), Command::Lang { code: "fr".into(), text: "bonjour".into(), channel: Some("party".into()) });
-        assert_eq!(parse("/auto-team good evening"), Command::Auto { text: "good evening".into(), channel: Some("team".into()) });
         // Suffixes are not valid on non-sending commands.
         assert!(matches!(parse("/decode-team ...."), Command::Unknown { .. }));
         assert!(matches!(parse("/help-team"), Command::Unknown { .. }));
@@ -342,7 +334,6 @@ mod tests {
 
     #[test]
     fn parses_utility_commands() {
-        assert_eq!(parse("/auto bonjour"), Command::Auto { text: "bonjour".into(), channel: None });
         assert_eq!(parse("/detect hola amigo"), Command::Detect { text: "hola amigo".into() });
         assert_eq!(parse("/morse HELLO"), Command::Morse { text: "HELLO".into(), channel: None });
         assert_eq!(parse("/decode .... ."), Command::Decode { text: ".... .".into() });
@@ -387,8 +378,6 @@ mod tests {
         assert_eq!(off_morse.channel.as_deref(), Some("party"));
 
         assert_eq!(parse_sticky("+encrypt").unwrap().kind, StickyKind::Encrypt);
-        assert_eq!(parse_sticky("+auto-team").unwrap().kind, StickyKind::Auto);
-        assert!(!parse_sticky("-auto").unwrap().on);
 
         // ordinary chat is never a toggle
         assert!(parse_sticky("+rep").is_none());
@@ -407,7 +396,7 @@ mod tests {
         for code in SUPPORTED_SHORT_COMMANDS {
             assert!(h.contains(&format!("/{code} ")), "help missing /{code}");
         }
-        assert!(h.contains("/auto"));
+        assert!(h.contains("/oldeng"));
         assert!(h.contains("/morse"));
         assert!(h.contains("Sticky mode"));
         assert!(h.contains("+ru"));

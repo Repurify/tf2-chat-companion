@@ -20,7 +20,7 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 
    `[RU] Player123: Hello, how are you?`
 
-   **Choose your language** in *Settings → Translation → Translate into* — English (`en`) by default, any of the 40 supported languages works: a French speaker picks French (`fr`) and every other language (Russian, English, German, …) is translated into French and relayed with its own tag (`[RU]`, `[EN]`, …), while French lines are skipped. The setting also drives `/auto` and the other auto-translating commands.
+   **Choose your language** in *Settings → Translation → Translate into* — English (`en`) by default, any of the 40 supported languages works: a French speaker picks French (`fr`) and every other language (Russian, English, German, …) is translated into French and relayed with its own tag (`[RU]`, `[EN]`, …), while French lines are skipped. The setting is the one place your language is chosen — it drives every incoming translation.
 
    Lines already in your language and short undetermined slang (`gg`, `ok`, `lol`) are skipped — never translated, never relayed. Usernames are never translated. The app's own output is never re-processed (fingerprint echo suppression + source classification), so no translation loops.
 
@@ -38,7 +38,6 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
    | `/ru Hello, how are you?` | translate to Russian, send to public chat |
    | `/ru-team Hello`, `/ru-party Hello` | same, to team chat / party chat |
    | `/fr`, `/de`, `/es`, `/it`, `/pt`, `/pl`, `/tr`, `/ja`, `/ko`, `/zh`, `/ar`, `/nl`, `/sv`, `/uk`, `/en`, … | any language in the registry (short codes; `-team`/`-party`/`-public` suffix on all sending commands) |
-   | `/auto <text>` | detect source language and translate into the configured target |
    | `/detect <text>` | show the detected language (nothing is sent) |
    | `/morse <text>` | encode to International Morse and send to public chat (`/morse-team`, `/morse-party` too) |
    | `/decode <morse>` | decode Morse (nothing is sent) |
@@ -52,7 +51,7 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
    | `/languages` / `/help` | `/languages` posts the compact code list to party chat; `/help` confirms `[Help: see the Commands page in the app]` and shows the full reference in-app |
 
    **Sticky mode** — put `+` in front of a command token and every message you type afterwards (TF2 chat or the feed box) is sent that way until you type the matching `-`:
-   `+ru` / `-ru` (every message → Russian, public chat), `+ru-team`, `+ru-party`, `+morse`, `+morse-team`, `+morse-party`, `+encrypt`, `+encrypt-team`, `+advance`, `+advance-team`, `+advance-party`, `+oldeng`, `+oldeng-team`, `+oldeng-party`, `+auto`, any `+<code>`; the top bar shows `STICKY +ru → public` while active. Every toggle also posts a short confirmation in party chat so you can see it in game: `+ru` → `[Auto Translating To Russian]`, `-ru` → `[Auto Translating Off]`, `+morse` → `[Auto Morse On]`, `+encrypt` → `[Auto Encrypt On]`, `+advance` → `[Auto Advance On]`, `+oldeng` → `[Auto Medieval English On]`, `+auto` → `[Auto Translating On (EN)]`, `/trashtalk on` → `[Auto Trash Talk On]`, `/trashtalk off` → `[Auto Trash Talk Off]`; add `-team` / `-public` to a command to send its confirmation to that channel instead. Slash commands still work meanwhile, and ordinary chat like `+rep` or `+1` is not treated as a toggle.
+   `+ru` / `-ru` (every message → Russian, public chat), `+ru-team`, `+ru-party`, `+morse`, `+morse-team`, `+morse-party`, `+encrypt`, `+encrypt-team`, `+advance`, `+advance-team`, `+advance-party`, `+oldeng`, `+oldeng-team`, `+oldeng-party`, any `+<code>`; the top bar shows `STICKY +ru → public` while active. Every toggle also posts a short confirmation in party chat so you can see it in game: `+ru` → `[Auto Translating To Russian]`, `-ru` → `[Auto Translating Off]`, `+morse` → `[Auto Morse On]`, `+encrypt` → `[Auto Encrypt On]`, `+advance` → `[Auto Advance On]`, `+oldeng` → `[Auto Medieval English On]`, `/trashtalk on` → `[Auto Trash Talk On]`, `/trashtalk off` → `[Auto Trash Talk Off]`; add `-team` / `-public` to a command to send its confirmation to that channel instead. Slash commands still work meanwhile, and ordinary chat like `+rep` or `+1` is not treated as a toggle.
 
    Only explicitly supported commands are recognised; `/exec`, `/rcon_password` and any other chat text are never executed. Unknown slash messages are ignored.
 

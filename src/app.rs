@@ -719,7 +719,6 @@ impl App {
 
             section_heading(ui, "OTHER COMMANDS");
             for (cmd, desc) in [
-                ("/auto <message>", "Translate ONE message into your target language (English by default), guessing the source language. Turn it on for every message with +auto"),
                 ("/detect <message>", "Show the detected language (nothing is sent)"),
                 ("/morse <message>", "Convert to International Morse code and send it publicly"),
                 ("/advance <message>", "Rewrite the message in absurdly advanced, pseudo-intellectual wording (offline rewriter, no AI) and send it publicly - e.g. /advance gg → a consummate manifestation of sportsmanlike conduct"),
@@ -742,7 +741,6 @@ impl App {
             for (cmd, desc) in [
                 ("/ru-team Hello", "Russian translation to team chat"),
                 ("/fr-party bonjour", "French translation to party chat"),
-                ("/auto-team good night", "Auto-translate to team chat"),
                 ("/morse-party sos", "Morse code to party chat"),
                 ("/advance-party gg", "Advanced wording to party chat"),
                 ("/oldeng-party hello", "Medieval English to party chat"),
@@ -773,7 +771,6 @@ impl App {
                 ("+oldeng-team  /  +oldeng-party", "Medieval English to team / party chat"),
                 ("+encrypt  /  -encrypt", "Every message you type is sent encrypted as an ENC1 token (public chat); long messages are split into several ENC1 tokens"),
                 ("+encrypt-team  /  +encrypt-party", "Encrypted token to team / party chat"),
-                ("+auto  /  -auto", "Every message you type is translated INTO your target language (English by default), guessing the source: \"привет, как дела?\" → \"Hi, how are you?\" — English passes through unchanged"),
                 ("-<anything above>", "Stops the active sticky mode (e.g. -ru, -ru-team, -morse, -encrypt)"),
             ] {
                 ref_row(ui, cmd, desc);
@@ -782,7 +779,7 @@ impl App {
                 "Only ONE sticky mode at a time: turning on +ru replaces an active +encrypt (last one wins, they do not stack). Type the matching - command to stop. Every toggle posts a confirmation line in party chat so you can see it in game: +ru → [Auto Translating To Russian], -ru → [Auto Translating Off], +morse → [Auto Morse On], +oldeng → [Auto Medieval English On], /trashtalk on → [Auto Trash Talk On], and so on (add -team or -public to a command to send its confirmation to that channel instead).",
             )).wrap());
             ui.add(egui::Label::new(faint(
-                "Sticky +auto vs +ru:  +ru always outputs Russian, no matter what you type.  +auto always outputs your target language (Settings → Target language, English by default) and detects the source of each message itself - so \"привет, как дела?\" becomes \"Hi, how are you?\" and English text passes through unchanged.  +ru = \"make everything Russian\", +auto = \"make everything English\".",
+                "Sticky modes are exclusive: turning one on replaces the active one (last one wins). Type the matching - command to stop.",
             )).wrap());
             ui.add_space(2.0);
             ui.add(egui::Label::new(faint("Typing +ru in TF2 chat leaves the literal “+ru” line in that chat; toggles reset when the app closes. Ordinary chat like “+rep” or “+1” is not treated as a toggle.")).wrap());

@@ -79,7 +79,7 @@ Press **Apply** (top-right, appears when something changed) to save. The top bar
   (default 1.2 s gap, plus ≥1.35 s after your own chat line).
 
 Configurable in **Settings → Translation**:
-- **Provider** (see §7), **Translate into** (your language, used for incoming translations and `/auto` - messages in every other language, English included, are translated into it; lines already in it are skipped).
+- **Provider** (see §7), **Translate into** (your language, used for incoming translations - messages in every other language, English included, are translated into it; lines already in it are skipped).
 - **Incoming chat**: Public / Team / Party checkboxes + *Translate automatically*.
 - **Relay to**: Off / Party chat / Team chat / Public chat.
 - **Morse**: *Decode incoming Morse*, *Relay decoded Morse*.
@@ -94,7 +94,6 @@ recognised) or in the box under the Translator feed (nothing is echoed into chat
 | `/ru Hello, how are you?` | translates into Russian, sends to **public** chat |
 | `/ru-team Hello`, `/ru-party Hello` | same, to team / party chat |
 | `/fr`, `/de`, `/es`, `/it`, `/pt`, `/pl`, `/tr`, `/ja`, `/ko`, `/zh`, `/ar`, `/nl`, `/sv`, `/uk`, `/en`, … | any registered language code (`/languages`) |
-| `/auto <text>` | detects the source language, translates into your target language (public; `-team` / `-party` suffix works) |
 | `/detect <text>` | shows the detected language, sends nothing |
 | `/morse hello` | International Morse → public chat (`/morse-team`, `/morse-party` also) |
 | `/decode .... . .-.. .-.. ---` | decodes Morse, sends nothing |
@@ -130,7 +129,6 @@ while sticky mode is on.
 | `+<code>` | any language code: `+en`, `+ja`, `+de`, `+es-party`, … |
 | `+morse` … `-morse` | every message you type is sent as Morse code (`+morse-team`, `+morse-party`) |
 | `+encrypt` … `-encrypt` | every message is sent as an `ENC1.` token (`+encrypt-team`, `+encrypt-party`) |
-| `+auto` … `-auto` | detects the source language and translates into your target language |
 
 Notes: the literal `+ru` line stays in whichever chat you typed it in (TF2 sends it before the
 app sees it — use the feed box to avoid that). Ordinary chat such as `+rep`, `+1` or `-_-` is
@@ -139,7 +137,7 @@ never treated as a toggle. The sticky mode resets when the app closes; the top b
 
 Notes:
 - Suffix `-team`, `-party` or `-public` works on every sending command
-  (`/fr-team bonjour`, `/auto-party good night`, `/morse-team sos`).
+  (`/fr-team bonjour`, `/morse-team sos`, `/oldeng-party hello friend`).
 - Only these commands exist. `/exec`, `/rcon_password` or any other `/…` text is ignored and
   never sent anywhere or executed. Plain text without a slash typed in the Translator feed
   box is sent as-is to the outgoing channel.
@@ -174,7 +172,7 @@ Channel suffixes on their own also work for every sending command: `/ru`, `/ru-t
 `/advance`, `/advance-team`, `/advance-party`, `/oldeng`, `/oldeng-team`, `/oldeng-party`.
 Auto trash talk: `/trashtalk on` / `/trashtalk off` (optionally `-team` / `-party` to pick the channel).
 
-Every toggle posts a short bracketed confirmation in party chat so the state change is visible in game: `+ru` → `[Auto Translating To Russian]`, `-ru` → `[Auto Translating Off]`, `+morse` → `[Auto Morse On]`, `+encrypt` → `[Auto Encrypt On]`, `+advance` → `[Auto Advance On]`, `+oldeng` → `[Auto Medieval English On]`, `+auto` → `[Auto Translating On (EN)]`, `/trashtalk on` → `[Auto Trash Talk On]`, `/trashtalk off` → `[Auto Trash Talk Off]`; `/detect` → `[Detected: …]`, `/decode` → `[Decoded: …]`, `/help` → `[Help: see the Commands page in the app]`. A `-team` / `-public` suffix on the command sends the confirmation there instead of party chat.
+Every toggle posts a short bracketed confirmation in party chat so the state change is visible in game: `+ru` → `[Auto Translating To Russian]`, `-ru` → `[Auto Translating Off]`, `+morse` → `[Auto Morse On]`, `+encrypt` → `[Auto Encrypt On]`, `+advance` → `[Auto Advance On]`, `+oldeng` → `[Auto Medieval English On]`, `/trashtalk on` → `[Auto Trash Talk On]`, `/trashtalk off` → `[Auto Trash Talk Off]`; `/detect` → `[Detected: …]`, `/decode` → `[Decoded: …]`, `/help` → `[Help: see the Commands page in the app]`. A `-team` / `-public` suffix on the command sends the confirmation there instead of party chat.
 
 **Long messages:** if the `ENC1.…` token would not fit in one TF2 chat message (127 chars),
 the text is split and sent as several `ENC1.…` tokens, one per chat line. Each token
@@ -212,7 +210,7 @@ also cleared automatically on every restart (starts empty when the app launches)
     touching TF2 chat.
   - Top: queue strip when messages are waiting (progress, Pause/Resume, Clear).
   - A status line under the input shows the last engine notice (e.g. "Sent привет to public").
-- **Commands** — the command reference: language commands (every valid code), `/auto`, `/detect`, `/morse`, `/decode`, `/encrypt`, `/decrypt`, `/languages`, `/help`, the `-team` / `-party` / `-public` suffixes and where to type them.
+- **Commands** — the command reference: language commands (every valid code), `/detect`, `/morse`, `/decode`, `/encrypt`, `/decrypt`, `/languages`, `/help`, the `-team` / `-party` / `-public` suffixes and where to type them.
 - **Encryption** — shared key, fingerprint, relay toggle, usage notes.
 - **Settings** — RCON / TF2 folder, Translation (provider + key, target language, incoming
   channels, relay destination, Morse options), Commands (chat commands, min gap),

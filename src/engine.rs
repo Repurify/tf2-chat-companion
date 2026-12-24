@@ -1735,7 +1735,6 @@ impl Engine {
             if self.cfg.allow_chat_commands && trimmed.starts_with('/') {
                 match commands::parse(trimmed) {
                     Command::Lang { .. }
-                    | Command::Auto { .. }
                     | Command::Detect { .. }
                     | Command::Morse { .. }
                     | Command::Decode { .. }
@@ -2286,18 +2285,6 @@ impl Engine {
                     .unwrap_or_else(|| self.cfg.out_channel());
                 self.start_outgoing(&text, &code, ch);
             }
-            Command::Auto { text, channel } => {
-                if text.trim().is_empty() {
-                    self.set_notice("/auto needs a message", true);
-                    return;
-                }
-                let tgt = self.cfg.target_lang.clone();
-                let ch = channel
-                    .as_deref()
-                    .and_then(Channel::from_str)
-                    .unwrap_or_else(|| self.cfg.out_channel());
-                self.start_outgoing(&text, &tgt, ch);
-            }
             Command::Detect { text } => {
                 if text.trim().is_empty() {
                     self.set_notice("/detect needs some text", true);
@@ -2604,7 +2591,7 @@ impl Engine {
     }
 
     /// In-chat confirmation for turning a sticky mode on, e.g. `[Auto Translating To Russian]`.
-    fn sticky_on_text(kind: &commands::StickyKind, target_lang: &str) -> String {
+    fn sticky_on_text(kind: &commands::StickyKind, _target_lang: &str) -> String {
         match kind {
             commands::StickyKind::Lang(c) => {
                 let name = lang::lookup(c)
@@ -2619,7 +2606,6 @@ impl Engine {
                     .unwrap_or_else(|| c.to_uppercase());
                 format!("Auto Translating To {name}")
             }
-            commands::StickyKind::Auto => format!("Auto Translating On ({})", target_lang.to_uppercase()),
             commands::StickyKind::Morse => "Auto Morse On".to_string(),
             commands::StickyKind::Encrypt => "Auto Encrypt On".to_string(),
             commands::StickyKind::Advance => "Auto Advance On".to_string(),
@@ -2630,7 +2616,7 @@ impl Engine {
     /// In-chat confirmation for turning a sticky mode off, e.g. `[Auto Translating Off]`.
     fn sticky_off_text(kind: &commands::StickyKind) -> String {
         match kind {
-            commands::StickyKind::Lang(_) | commands::StickyKind::Auto => "Auto Translating Off".to_string(),
+            commands::StickyKind::Lang(_) => "Auto Translating Off".to_string(),
             commands::StickyKind::Morse => "Auto Morse Off".to_string(),
             commands::StickyKind::Encrypt => "Auto Encrypt Off".to_string(),
             commands::StickyKind::Advance => "Auto Advance Off".to_string(),
@@ -2656,7 +2642,6 @@ impl Engine {
                 commands::StickyKind::Lang(c) => lang::lookup(c)
                     .map(|l| format!("{} ({})", l.name, c.to_uppercase()))
                     .unwrap_or_else(|| c.to_uppercase()),
-                commands::StickyKind::Auto => format!("auto → {}", self.cfg.target_lang.to_uppercase()),
                 commands::StickyKind::Morse => "Morse code".to_string(),
                 commands::StickyKind::Encrypt => "an encrypted ENC1 token".to_string(),
                 commands::StickyKind::Advance => "absurdly advanced wording".to_string(),
@@ -2767,7 +2752,6 @@ impl Engine {
         let suffix = spec.channel.as_deref().map(|c| format!("-{c}")).unwrap_or_default();
         let line = match &spec.kind {
             commands::StickyKind::Lang(code) => format!("/{code}{suffix} {msg}"),
-            commands::StickyKind::Auto => format!("/auto{suffix} {msg}"),
             commands::StickyKind::Morse => format!("/morse{suffix} {msg}"),
             commands::StickyKind::Encrypt => format!("/encrypt{suffix} {msg}"),
             commands::StickyKind::Advance => format!("/advance{suffix} {msg}"),
