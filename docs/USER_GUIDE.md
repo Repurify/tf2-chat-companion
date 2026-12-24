@@ -99,6 +99,7 @@ recognised) or in the box under the Translator feed (nothing is echoed into chat
 | `/decode .... . .-.. .-.. ---` | decodes Morse, sends nothing |
 | `/advance <text>` | rewrites in absurdly advanced, pseudo-intellectual wording → public chat (`/advance-team`, `/advance-party` also; offline, no AI) |
 | `/oldeng <text>` | rewrites in medieval English — thou, art, doth, prithee, gramercy (`/oldeng-team`, `/oldeng-party` also; offline) |
+| `/deathsay` (`on` / `off`) | auto death excuses: when the killfeed shows you died, a creative excuse is posted (public chat default; `/deathsay-team`, `/deathsay-party` pick the channel). 185 built-in lines with `{name}` = killer and `{weapon}`; `/deathsay on` / `/deathsay off` (or just `/deathsay`); custom lines in Settings → Death say → My lines |
 | `/trashtalk` (`on` / `off`) | auto trash talk: when the killfeed shows you got a kill, a trash-talk line is posted automatically (public chat default; `/trashtalk-team`, `/trashtalk-party` pick the channel). 368 built-in lines: generic + class-flavoured from the weapon you used, with `{name}` for the victim; your own lines go in Settings → Trash talk → My lines (one per line, `{name}` works) |
 | `/encrypt <text>` | encrypts with your shared key and sends the `ENC1.` token (`/encrypt-team`, `/encrypt-party` also) |
 | `/decrypt <ENC1…>` | decrypts a token with your shared key and posts the text to party chat as `[DEC] …` (`-team` / `-public` override) |
@@ -172,7 +173,7 @@ Channel suffixes on their own also work for every sending command: `/ru`, `/ru-t
 `/advance`, `/advance-team`, `/advance-party`, `/oldeng`, `/oldeng-team`, `/oldeng-party`.
 Auto trash talk: `/trashtalk on` / `/trashtalk off` (optionally `-team` / `-party` to pick the channel).
 
-Every toggle posts a short bracketed confirmation in party chat so the state change is visible in game: `+ru` → `[Auto Translating To Russian]`, `-ru` → `[Auto Translating Off]`, `+morse` → `[Auto Morse On]`, `+encrypt` → `[Auto Encrypt On]`, `+advance` → `[Auto Advance On]`, `+oldeng` → `[Auto Medieval English On]`, `/trashtalk on` → `[Auto Trash Talk On]`, `/trashtalk off` → `[Auto Trash Talk Off]`; `/detect` → `[Detected: …]`, `/decode` → `[Decoded: …]`, `/help` → `[Help: see the Commands page in the app]`. A `-team` / `-public` suffix on the command sends the confirmation there instead of party chat.
+Every toggle posts a short bracketed confirmation in party chat so the state change is visible in game: `+ru` → `[Auto Translating To Russian]`, `-ru` → `[Auto Translating Off]`, `+morse` → `[Auto Morse On]`, `+encrypt` → `[Auto Encrypt On]`, `+advance` → `[Auto Advance On]`, `+oldeng` → `[Auto Medieval English On]`, `/trashtalk on` → `[Auto Trash Talk On]`, `/trashtalk off` → `[Auto Trash Talk Off]`, `/deathsay on` → `[Auto Death Excuses On]`, `/deathsay off` → `[Auto Death Excuses Off]`; `/detect` → `[Detected: …]`, `/decode` → `[Decoded: …]`, `/help` → `[Help: see the Commands page in the app]`. A `-team` / `-public` suffix on the command sends the confirmation there instead of party chat.
 
 **Long messages:** if the `ENC1.…` token would not fit in one TF2 chat message (127 chars),
 the text is split and sent as several `ENC1.…` tokens, one per chat line. Each token

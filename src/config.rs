@@ -151,6 +151,17 @@ pub struct AppConfig {
     #[serde(default)]
     pub trash_talk_custom: String,
 
+    // ---- Auto death excuses (/deathsay) ----
+    /// Send a creative death excuse when the killfeed shows the local player died.
+    #[serde(default)]
+    pub death_say: bool,
+    /// Channel death excuses go to: "public" (default), "team" or "party".
+    #[serde(default = "default_trash_channel")]
+    pub death_say_channel: String,
+    /// Optional custom death-excuse lines, one per line. `{name}` = killer, `{weapon}` = weapon.
+    #[serde(default)]
+    pub death_say_custom: String,
+
     // ---- Shared-key chat encryption (/encrypt, /decrypt) ----
     /// DPAPI-protected shared passphrase (hex). Never plain text.
     #[serde(default)]
@@ -243,6 +254,9 @@ impl Default for AppConfig {
             trash_talk: false,
             trash_talk_channel: default_trash_channel(),
             trash_talk_custom: String::new(),
+            death_say: false,
+            death_say_channel: default_trash_channel(),
+            death_say_custom: String::new(),
             encryption_key_dpapi: None,
             encrypt_relay: true,
             arabic_fix: true,

@@ -23,5 +23,6 @@ pub mod segment;
 pub mod selftest;
 pub mod theme;
 pub mod trashtalk;
+pub mod deathsay;
 pub mod translate;
 pub mod updater;

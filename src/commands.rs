@@ -97,6 +97,8 @@ pub enum Command {
     OldEng { text: String, channel: Option<String> },
     /// `/trashtalk [on|off]`, `/trashtalk-team` - toggle auto trash talk after own kills.
     TrashTalk { on: Option<bool>, channel: Option<String> },
+    /// `/deathsay [on|off]`, `/deathsay-team` - toggle auto death excuses when the local player dies.
+    DeathSay { on: Option<bool>, channel: Option<String> },
     /// `/decode ....` - decode Morse locally, send nothing.
     Decode { text: String },
     /// `/encrypt text` - encrypt with the shared key and send the ENC1 token to the channel.
@@ -151,6 +153,12 @@ pub fn parse(input: &str) -> Command {
             "off" | "0" | "false" | "disable" | "stop" => Command::TrashTalk { on: Some(false), channel },
             _ => Command::Unknown { name: head.to_string() },
         },
+        "deathsay" | "death" => match text.trim().to_ascii_lowercase().as_str() {
+            "" | "toggle" => Command::DeathSay { on: None, channel },
+            "on" | "1" | "true" | "enable" | "start" => Command::DeathSay { on: Some(true), channel },
+            "off" | "0" | "false" | "disable" | "stop" => Command::DeathSay { on: Some(false), channel },
+            _ => Command::Unknown { name: head.to_string() },
+        },
         "encrypt" => Command::Encrypt { text, channel },
         "detect" if channel.is_none() => Command::Detect { text },
         "decode" if channel.is_none() => Command::Decode { text },
@@ -201,6 +209,9 @@ pub fn help_text() -> String {
          /trashtalk          Toggle auto trash talk: after each kill you get, a short line is sent\n\
                              to public chat. /trashtalk on | off, or add -team / -party to\n\
                              pick the channel (e.g. /trashtalk-team, /trashtalk-party on).\n\
+         /deathsay           Toggle auto death excuses: when the killfeed shows YOU died, a\n\
+                             creative excuse ({{name}} = killer) is posted to public chat.\n\
+                             /deathsay on | off, -team / -party suffixes work too.\n\
          /encrypt <msg>      Encrypt with your shared key and send the ENC1 token publicly\n\
          /encrypt-team <m>   Same, to team chat (/encrypt-party for party chat)\n\
          /encrypt-<code> <m> Translate to that language first, then encrypt and send the token\n\
@@ -330,6 +341,13 @@ mod tests {
         assert_eq!(parse("/trash-party on"), Command::TrashTalk { on: Some(true), channel: Some("party".into()) });
         assert!(matches!(parse("/trashtalk maybe"), Command::Unknown { .. }));
         assert!(help_text().contains("/trashtalk"));
+        assert!(help_text().contains("/deathsay"));
+        assert_eq!(parse("/deathsay"), Command::DeathSay { on: None, channel: None });
+        assert_eq!(parse("/deathsay on"), Command::DeathSay { on: Some(true), channel: None });
+        assert_eq!(parse("/deathsay off"), Command::DeathSay { on: Some(false), channel: None });
+        assert_eq!(parse("/deathsay-team on"), Command::DeathSay { on: Some(true), channel: Some("team".into()) });
+        assert_eq!(parse("/death-party"), Command::DeathSay { on: None, channel: Some("party".into()) });
+        assert!(matches!(parse("/deathsay maybe"), Command::Unknown { .. }));
     }
 
     #[test]

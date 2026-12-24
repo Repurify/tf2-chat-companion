@@ -993,6 +993,39 @@ pub fn run() -> i32 {
         format!("{after:?}"),
     );
 
+    // ---- 11b. /deathsay: own death in the killfeed posts a creative excuse ----------------
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/deathsay on".into())));
+    let ds_on = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c == "say_party \"[Auto Death Excuses On]\"")
+        },
+        5000,
+    );
+    let say_after_on = mock.say_commands().len();
+    append_lines(&log_path, &["EnemyGuy killed TestPlayer with scattergun."]);
+    let ds_said = wait_until(|| mock.say_commands().len() > say_after_on, 6000);
+    let ds_cmd = mock.say_commands().get(say_after_on).cloned().unwrap_or_default();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/deathsay off".into())));
+    let ds_off = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(3)
+                .any(|c| c == "say_party \"[Auto Death Excuses Off]\"")
+        },
+        5000,
+    );
+    c.check(
+        "/deathsay toggles on, posts a death excuse naming the killer to public chat, toggles off",
+        ds_on && ds_said && ds_cmd == "say \"EnemyGuy, y-y-you're hacking!\"" && ds_off,
+        format!("cmd={ds_cmd:?} on={ds_on} off={ds_off}"),
+    );
+
     // ---- 12. translation failure: nothing incomplete is sent -------------------------
     let mut broken = cfg.clone();
     broken.provider_primary = "deepl".into();
