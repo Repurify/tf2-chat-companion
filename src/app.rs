@@ -724,7 +724,7 @@ impl App {
                 ("/advance <message>", "Rewrite the message in absurdly advanced, pseudo-intellectual wording (offline rewriter, no AI) and send it publicly - e.g. /advance gg → a consummate manifestation of sportsmanlike conduct"),
                 ("/oldeng <message>", "Rewrite the message in medieval English (thou, art, doth, prithee, gramercy) and send it publicly - e.g. /oldeng hello friend → good morrow, good fellow"),
                 ("/trashtalk", "Auto trash talk: after each kill you get (read from the TF2 killfeed), a trash-talk line is sent to public chat. Quick bursts are grouped: 4+ kills in a row → one group line naming the victims (e.g. \"4 in a row: A, B, C, D. sit down, all of you.\"), 3+ kills with a crit or one-shot in the mix → a crit group line; otherwise one line per kill. Lines are flushed 3 s after your last kill and queued, so a chat rate limit only delays them (never drops). /trashtalk toggles it, /trashtalk on | off sets it explicitly; add -team or -party to pick the channel (e.g. /trashtalk-team, /trashtalk-party off)"),
-                ("/deathsay", "Auto death excuses: when the TF2 killfeed shows YOU died, a creative excuse is posted to public chat — {name} is the killer, {weapon} is what got you (e.g. \"{name}, y-y-you're hacking!\", \"CAN YOU PLEASE KICK {name} HES CHEATING\", \"lag. definitely lag.\"). /deathsay toggles it, /deathsay on | off sets it explicitly; add -team or -party for the channel. 183 built-in lines; custom lines in Settings → Death say → My lines"),
+                ("/deathsay", "Auto death excuses: when the TF2 killfeed shows YOU died, a creative excuse is posted to public chat — {name} is the killer, {weapon} is what got you (e.g. \"{name}, y-y-you're hacking!\", \"CAN YOU PLEASE KICK {name} HES CHEATING\", \"lag. definitely lag.\"). /deathsay toggles it, /deathsay on | off sets it explicitly; add -team or -party for the channel. 182 built-in lines; custom lines in Settings → Death say → My lines"),
                 ("/decode <morse>", "Decode Morse code and show the text (nothing is sent)"),
                 ("/encrypt <message>", "Encrypt with your shared key and send an ENC1 token. If the token is too long for one TF2 chat line it is split into two or more ENC1 tokens (one chat message each) — every token decrypts on its own"),
                 ("/encrypt-<code> <msg>", "Translate <msg> into that language FIRST, then encrypt the translation and send the ENC1 token. e.g. /encrypt-ru hello → token of «привет». Channel suffix works too: /encrypt-fr-team …"),
@@ -1020,7 +1020,7 @@ impl App {
             });
             ui.add(
                 egui::Label::new(faint(
-                    "When the killfeed shows you died, posts a creative excuse (183 built-in lines) naming the killer as {name}, with the killing weapon as {weapon}. Toggle in game: /deathsay on | off (add -team / -party for the channel).",
+                    "When the killfeed shows you died, posts a creative excuse (182 built-in lines) naming the killer as {name}, with the killing weapon as {weapon}. Toggle in game: /deathsay on | off (add -team / -party for the channel).",
                 ))
                 .wrap(),
             );

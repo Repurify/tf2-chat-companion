@@ -60,7 +60,6 @@ const LINES: &[&str] = &[
     // the classics
     "{name}, y-y-you're hacking!",
     "CAN YOU PLEASE KICK {name} HES CHEATING",
-    "MODS KICK {name} HE'S FLYING",
     "REPORT {name} FOR AIMBOT",
     "THIS SERVER IS RIGGED",
     "{name} is using wallhacks, obviously",
