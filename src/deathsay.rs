@@ -60,7 +60,6 @@ const LINES: &[&str] = &[
     // the classics
     "{name}, y-y-you're hacking!",
     "CAN YOU PLEASE KICK {name} HES CHEATING",
-    "ADMIN {name} IS AIMBOTTING",
     "MODS KICK {name} HE'S FLYING",
     "REPORT {name} FOR AIMBOT",
     "THIS SERVER IS RIGGED",
@@ -148,7 +147,6 @@ const LINES: &[&str] = &[
     "I was mid-tab-in",
     "I let {name} win, charity",
     // all-caps / dramatic ones
-    "ADMIN HELP {name} IS KILLING ME",
     "{name} IS A BOSS FIGHT AND I WASN'T READY",
     "BANNED {name} FOR CHEATING, NOT FAIR",
     "{name} IS TOO GOOD, KICK HIM FOR UNFAIRNESS",
