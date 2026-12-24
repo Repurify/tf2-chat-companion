@@ -1026,6 +1026,53 @@ pub fn run() -> i32 {
         format!("cmd={ds_cmd:?} on={ds_on} off={ds_off}"),
     );
 
+    // ---- 11c. /trashtalk burst: 4 quick kills -> one group line instead of 4 -----------
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk on".into())));
+    let tt_on = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c == "say_party \"[Auto Trash Talk On]\"")
+        },
+        5000,
+    );
+    let say_after_on = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &[
+            "TestPlayer killed VictimOne with scattergun.",
+            "TestPlayer killed VictimTwo with scattergun.",
+            "TestPlayer killed VictimThree with scattergun.",
+            "TestPlayer killed VictimFour with scattergun.",
+        ],
+    );
+    let tt_said = wait_until(|| mock.say_commands().len() > say_after_on, 12000);
+    std::thread::sleep(Duration::from_millis(500));
+    let tt_batch: Vec<String> = mock.say_commands().into_iter().skip(say_after_on).collect();
+    let group_ok = tt_batch.len() == 1
+        && tt_batch[0].starts_with("say \"")
+        && tt_batch[0].contains("VictimOne")
+        && tt_batch[0].contains("VictimFour")
+        && tt_batch[0].contains('4');
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk off".into())));
+    let tt_off = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(3)
+                .any(|c| c == "say_party \"[Auto Trash Talk Off]\"")
+        },
+        5000,
+    );
+    c.check(
+        "/trashtalk burst: 4 quick kills produce ONE group trash-talk line naming them",
+        tt_on && tt_said && group_ok && tt_off,
+        format!("batch={:?}", tt_batch.iter().map(|c| no_progress(c)).collect::<Vec<_>>()),
+    );
+
     // ---- 12. translation failure: nothing incomplete is sent -------------------------
     let mut broken = cfg.clone();
     broken.provider_primary = "deepl".into();

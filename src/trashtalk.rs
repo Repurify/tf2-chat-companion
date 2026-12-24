@@ -13,6 +13,10 @@ pub struct Kill {
     pub victim: String,
     /// Weapon token from the killfeed, e.g. "market_gardener" or "tf_projectile_rocket".
     pub weapon: String,
+    /// True when the killfeed line carries the `(crit)` suffix.
+    pub crit: bool,
+    /// True when the killfeed line carries the `(headshot)` suffix (rarely printed).
+    pub headshot: bool,
 }
 
 fn strip_decor(s: &str) -> String {
@@ -52,7 +56,10 @@ pub fn parse_kill(line: &str) -> Option<Kill> {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    Some(Kill { killer, victim, weapon })
+    let low_tail = tail.to_ascii_lowercase();
+    let crit = low_tail.contains("(crit)") || low_tail.contains("(critical)");
+    let headshot = low_tail.contains("(headshot");
+    Some(Kill { killer, victim, weapon, crit, headshot })
 }
 
 /// Weapon token substrings per class (checked in order; the weapon is the killer's).
@@ -561,6 +568,78 @@ pub fn line_for(victim: &str, class: Option<&str>, seq: u64, custom: &[String]) 
     }
 }
 
+/// Weapons that kill in one shot (headshot-capable) - the "one shot" half of the group trigger.
+const ONE_SHOT_WEAPONS: &[&str] = &[
+    "sniperrifle", "sniper_rifle", "huntsman", "tf_projectile_arrow", "arrow", "ambassador",
+    "market_gardener",
+];
+
+/// True when the weapon is a one-shot weapon (sniper rifle, huntsman, ambassador, market gardener).
+pub fn is_one_shot(weapon: &str) -> bool {
+    let w = weapon.to_ascii_lowercase();
+    !w.is_empty() && ONE_SHOT_WEAPONS.iter().any(|k| w.contains(k))
+}
+
+/// Group trash-talk templates for a burst of kills. `{n}` = number of kills, `{names}` = victims.
+const GROUP_GENERIC: &[&str] = &[
+    "{n} in a row: {names}. sit down, all of you.",
+    "{n} kills in a row. {names} - all sent back.",
+    "{names}: {n} in a row. next?",
+    "{n} in a row, {names}. who's next?",
+    "that's {n} in a row. {names} couldn't stop it.",
+    "{n} down in a row: {names}. too easy.",
+    "{names}: {n} kills in a row. take a seat.",
+    "{n} in a row. {names} just fed the streak.",
+    "multi-kill: {names}. {n} sent back to spawn.",
+    "{n} in a row, no breaks. {names} deleted.",
+];
+
+/// Group trash-talk templates for a crit / one-shot burst (`{n}` >= 3 with a crit or one shot).
+const GROUP_CRIT: &[&str] = &[
+    "{n} in a row and one was a crit. {names} can't aim.",
+    "crit after crit. {n} in a row: {names}.",
+    "{names} - {n} in a row, crit included. cry about it.",
+    "one shot, {n} in a row: {names}.",
+    "{n} kills in a row, headshot included. {names} deleted.",
+    "crit, crit, gone. {n} in a row: {names}.",
+    "{n} in a row with a crit in the mix. {names} are done.",
+    "aim diff: {n} in a row, {names}.",
+    "{n} in a row, one was a crit. skill issue, {names}.",
+    "{n} kills, crit in the mix: {names} sent home.",
+];
+
+fn short_name(victim: &str, max: usize) -> String {
+    let v = strip_decor(victim);
+    if v.chars().count() <= max {
+        v
+    } else {
+        let mut s: String = v.chars().take(max.saturating_sub(1)).collect();
+        s.push('…');
+        s
+    }
+}
+
+/// Renders a group trash-talk line for a burst of kills.
+/// `crit_like` = at least one kill in the burst was a crit or a one-shot; `seq` rotates the pool.
+pub fn burst_line(victims: &[&str], crit_like: bool, seq: u64) -> String {
+    let n = victims.len();
+    let mut names: Vec<String> = victims.iter().take(4).map(|v| short_name(v, 12)).collect();
+    let mut joined = names.join(", ");
+    if n > 4 {
+        joined.push_str(&format!(" +{}", n - 4));
+    }
+    let pool: &[&str] = if n >= 3 && crit_like { GROUP_CRIT } else { GROUP_GENERIC };
+    let t = pool[(seq as usize) % pool.len()];
+    let out = t.replace("{names}", &joined).replace("{n}", &n.to_string());
+    if out.chars().count() > 120 {
+        let mut c: String = out.chars().take(119).collect();
+        c.push('…');
+        c
+    } else {
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,6 +747,48 @@ mod tests {
         let l = line_for("A_Very_Long_Player_Name_That_Keeps_Going", None, 0, &[]);
         assert!(l.chars().count() <= 60, "{l}");
         assert!(l.contains('…'));
+    }
+
+    #[test]
+    fn parses_crit_and_one_shot_flags() {
+        let k = parse_kill("A killed B with sniperrifle. (crit)").unwrap();
+        assert!(k.crit && !k.headshot);
+        assert_eq!(k.weapon, "sniperrifle");
+        assert!(is_one_shot("sniperrifle") && is_one_shot("tf_projectile_arrow") && is_one_shot("market_gardener"));
+        assert!(!is_one_shot("scattergun"));
+        let k = parse_kill("A killed B with scattergun.").unwrap();
+        assert!(!k.crit && !k.headshot);
+    }
+
+    #[test]
+    fn burst_lines_group_kills() {
+        let victims = ["Alpha", "Bravo", "Charlie", "Delta"];
+        let l = burst_line(&victims, false, 0);
+        assert!(l.contains("4"), "{l}");
+        assert!(l.contains("Alpha") && l.contains("Delta"), "{l}");
+        assert!(!l.contains("+"), "no remainder for exactly 4: {l}");
+        let l = burst_line(&victims, true, 0);
+        assert!(l.contains("4"), "{l}");
+        assert!(l.to_lowercase().contains("crit") || l.to_lowercase().contains("one shot") || l.to_lowercase().contains("headshot") || l.to_lowercase().contains("aim diff"), "{l}");
+        let many = ["A", "B", "C", "D", "E", "F"];
+        let l = burst_line(&many, false, 0);
+        assert!(l.contains("+2"), "remainder suffix expected: {l}");
+        assert!(l.chars().count() <= 120);
+        // crit pool is only used from 3 kills up; 2 kills with crit uses generic pool
+        let two = ["A", "B"];
+        let l = burst_line(&two, true, 0);
+        assert!(l.contains("2"), "{l}");
+    }
+
+    #[test]
+    fn burst_lines_stay_in_chat_budget() {
+        let long = ["AVeryLongVictimNameHere", "AnotherLongVictimName", "ThirdLongVictimName", "FourthLongVictim"];
+        for seq in 0..20 {
+            for crit in [false, true] {
+                let l = burst_line(&long, crit, seq);
+                assert!(l.chars().count() <= 120, "too long ({}): {l}", l.chars().count());
+            }
+        }
     }
 
     #[test]

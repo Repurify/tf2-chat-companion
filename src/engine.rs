@@ -237,6 +237,15 @@ struct InFlight {
     at: Instant,
 }
 
+/// One own kill waiting in the trash-talk burst buffer.
+#[derive(Clone)]
+struct PendingKill {
+    victim: String,
+    class: Option<&'static str>,
+    /// Kill was a crit, a headshot or a one-shot weapon kill.
+    crit_like: bool,
+}
+
 struct RateLimiter {
     tokens: f64,
     last: Instant,
@@ -403,7 +412,8 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         name_lookups_inflight: HashSet::new(),
         prio_entries: HashSet::new(),
         trash_talk_seq: 0,
-        trash_talk_last: Instant::now() - Duration::from_secs(60),
+        trash_burst: Vec::new(),
+        trash_burst_last: Instant::now() - Duration::from_secs(60),
         death_say_seq: 0,
         death_say_last: Instant::now() - Duration::from_secs(60),
         own_steam_id: None,
@@ -682,9 +692,11 @@ struct Engine {
     name_lookups_inflight: HashSet<String>,
     /// History entry ids of own command replies queued with priority.
     prio_entries: HashSet<u64>,
-    /// Auto trash talk: rotation counter and last-sent time (killfeed).
+    /// Auto trash talk: rotation counter and the current burst of own kills waiting to be
+    /// announced (group line for 4+ kills or 3+ with a crit / one-shot, else one line per kill).
     trash_talk_seq: u64,
-    trash_talk_last: Instant,
+    trash_burst: Vec<PendingKill>,
+    trash_burst_last: Instant,
     /// Auto death excuses: rotation counter and last-sent time (killfeed).
     death_say_seq: u64,
     death_say_last: Instant,
@@ -1461,6 +1473,7 @@ impl Engine {
             self.apply_console_logging("log idle");
         }
         self.expire_groups(now);
+        self.flush_trash_burst(now, false);
         self.pump_send(now);
     }
 
@@ -2709,6 +2722,54 @@ impl Engine {
         self.chat_confirm(if on { "Auto Trash Talk On" } else { "Auto Trash Talk Off" }, confirm_ch.as_deref());
     }
 
+    /// Flushes the pending trash-talk burst once kills stop arriving for 3 s (or when forced
+    /// by a very long burst). 4+ kills in the burst -> one group line naming the victims;
+    /// 3+ kills where at least one was a crit / one-shot -> a crit group line; otherwise one
+    /// line per kill. Messages go into the normal send queue, so a chat rate limit only delays
+    /// them (the queue retries every tick until the limiter allows the next send).
+    fn flush_trash_burst(&mut self, now: Instant, force: bool) {
+        if self.trash_burst.is_empty() {
+            return;
+        }
+        if !force && now.duration_since(self.trash_burst_last) < Duration::from_millis(3000) {
+            return;
+        }
+        let kills = std::mem::take(&mut self.trash_burst);
+        let n = kills.len();
+        let crit_like = kills.iter().any(|k| k.crit_like);
+        let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+        let custom: Vec<String> = self
+            .cfg
+            .trash_talk_custom
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if custom.is_empty() && (n >= 4 || (n >= 3 && crit_like)) {
+            let seq = self.trash_talk_seq;
+            self.trash_talk_seq = seq.wrapping_add(1);
+            let victims: Vec<&str> = kills.iter().map(|k| k.victim.as_str()).collect();
+            let msg = crate::trashtalk::burst_line(&victims, crit_like, seq);
+            self.dbg(&format!(
+                "killfeed: burst of {n} kills (crit/one-shot={crit_like}) -> group trash talk: {msg}"
+            ));
+            self.send_plain_message(&msg, ch);
+        } else {
+            for k in kills {
+                let seq = self.trash_talk_seq;
+                self.trash_talk_seq = seq.wrapping_add(1);
+                let msg = crate::trashtalk::line_for(&k.victim, k.class, seq, &custom);
+                self.dbg(&format!(
+                    "killfeed: you killed {} ({}) -> trash talk: {}",
+                    k.victim,
+                    k.class.unwrap_or("generic"),
+                    msg
+                ));
+                self.send_plain_message(&msg, ch);
+            }
+        }
+    }
+
     /// Turns auto death excuses on/off (and optionally switches its channel).
     fn set_death_say(&mut self, on: bool, channel: Option<String>) {
         self.cfg.death_say = on;
@@ -2743,31 +2804,22 @@ impl Engine {
         let own_kill = same_player_name(&k.killer, &self.own_name);
         let own_death = same_player_name(&k.victim, &self.own_name);
         if own_kill && !own_death && self.cfg.trash_talk {
-            // Multi-kills arrive within a second or two: one line per ~2.5 s at most.
-            if self.trash_talk_last.elapsed() < Duration::from_millis(2500) {
-                return;
-            }
-            self.trash_talk_last = Instant::now();
-            let seq = self.trash_talk_seq;
-            self.trash_talk_seq = seq.wrapping_add(1);
             let class = crate::trashtalk::weapon_class(&k.weapon);
-            let custom: Vec<String> = self
-                .cfg
-                .trash_talk_custom
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect();
-            let msg = crate::trashtalk::line_for(&k.victim, class, seq, &custom);
-            let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+            let crit_like = k.crit || k.headshot || crate::trashtalk::is_one_shot(&k.weapon);
+            self.trash_burst.push(PendingKill { victim: k.victim.clone(), class, crit_like });
+            self.trash_burst_last = Instant::now();
             self.dbg(&format!(
-                "killfeed: you killed {} with {} ({}) -> trash talk: {}",
+                "killfeed: you killed {} with {} ({}) crit_like={} burst={}",
                 k.victim,
                 k.weapon,
                 class.unwrap_or("generic"),
-                msg
+                crit_like,
+                self.trash_burst.len()
             ));
-            self.send_plain_message(&msg, ch);
+            if self.trash_burst.len() >= 12 {
+                self.flush_trash_burst(Instant::now(), true);
+            }
+            return;
         }
         if own_death && !own_kill && self.cfg.death_say {
             if self.death_say_last.elapsed() < Duration::from_millis(2500) {
