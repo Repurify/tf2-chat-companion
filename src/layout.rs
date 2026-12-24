@@ -140,6 +140,24 @@ pub fn looks_like_layout_typed_ru(text: &str) -> bool {
 }
 
 
+fn ru_common_set() -> &'static std::collections::HashSet<&'static str> {
+    static SET: std::sync::OnceLock<std::collections::HashSet<&'static str>> = std::sync::OnceLock::new();
+    SET.get_or_init(|| crate::ru_words::RU_COMMON.split_whitespace().collect())
+}
+
+/// Like `looks_like_russian_text`, but also requires at least one word to be a common Russian
+/// word. "ghbdtn vbh" -> "привет мир" passes; a hashtag-like Latin word mapped to letter soup
+/// ("trackstands" -> "екфсл...") does not.
+pub fn looks_like_russian_words(text: &str) -> bool {
+    if !looks_like_russian_text(text) {
+        return false;
+    }
+    let set = ru_common_set();
+    text.split(|c: char| !c.is_alphabetic())
+        .map(|w| w.to_lowercase())
+        .any(|w| !w.is_empty() && set.contains(w.as_str()))
+}
+
 /// Plausibility check for Cyrillic recovered from wrong-layout Latin. Every word needs at
 /// least one Russian vowel and no word may start with ы/ь/ъ (those essentially never start a
 /// Russian word). Keyboard mash maps to consonant soup or "words" like "ысгте" ("scunt")
@@ -202,6 +220,18 @@ mod tests {
         // English typed with the Russian layout is not Russian text
         assert!(!looks_like_russian_text("ьн ееуфь ксргырув"));
         assert!(!looks_like_russian_text("рщц"));
+    }
+
+    #[test]
+    fn recovered_cyrillic_needs_real_russian_words() {
+        assert!(looks_like_russian_words("привет мир"));
+        assert!(looks_like_russian_words("тут"));
+        assert!(looks_like_russian_words("как дела"));
+        assert!(looks_like_russian_words(&en_to_ru("ghbdtn vbh")));
+        assert!(!looks_like_russian_words("екфтыкшпреы"));
+        assert!(!looks_like_russian_words("ысгте"));
+        assert!(!looks_like_russian_words(&en_to_ru("trackstands")));
+        assert!(!looks_like_russian_words(&en_to_ru("scunt")));
     }
 
     #[test]

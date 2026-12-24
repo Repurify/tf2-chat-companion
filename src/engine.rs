@@ -1809,7 +1809,7 @@ impl Engine {
                     // the words are plausible Russian: Latin keyboard mash ("lmaoo", "scunt")
                     // also maps to Cyrillic letters ("дьфщщ", "ысгте") and would otherwise be
                     // "translated" as junk.
-                    if d.reliable && d.confidence >= 0.65 && layout::looks_like_russian_text(&fixed) {
+                    if d.reliable && d.confidence >= 0.65 && layout::looks_like_russian_words(&fixed) {
                         translate_text = fixed;
                         det_opt = Some(d);
                     }
