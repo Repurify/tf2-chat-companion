@@ -12,9 +12,9 @@
 ## Features
 - Automatic incoming chat translation (offline language detection) into YOUR language - Settings -> Translate into: English by default, any of 40 languages (e.g. French); messages in every other language incl. English are translated into it; lines already in it are skipped - relayed to party chat as [RU] Name: text
 - Long messages split into numbered parts (127-character TF2 chat limit)
-- Chat commands: /ru /fr /de ... (translate + send), /auto, /detect, /morse, /decode, /advance (offline absurdly advanced wording rewriter), /encrypt, /decrypt, /languages, /help
+- Chat commands: /ru /fr /de ... (translate + send), /auto, /detect, /morse, /decode, /advance (offline absurdly advanced wording rewriter), /oldeng (offline medieval English rewriter: thou, art, doth), /encrypt, /decrypt, /languages, /help
 - Channel suffixes: -team and -party (e.g. /de-team hello, /fr-party hello)
-- Sticky modes: +ru, +morse, +encrypt, +auto, +advance ... off with the matching -command
+- Sticky modes: +ru, +morse, +encrypt, +auto, +advance, +oldeng ... off with the matching -command
 - Morse code encoder/decoder; incoming Morse is decoded and relayed as [MORSE DECODED]
 - Shared-key chat encryption (ChaCha20-Poly1305, ENC1. tokens); long messages split into several tokens
 - Self-updater via GitHub releases; DPAPI-encrypted secrets; Arabic presentation-form shaping for TF2

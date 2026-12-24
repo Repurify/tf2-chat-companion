@@ -16,6 +16,7 @@ pub mod lang;
 pub mod layout;
 pub mod monitor;
 pub mod morse;
+pub mod oldeng;
 pub mod rcon;
 pub mod ru_words;
 pub mod segment;

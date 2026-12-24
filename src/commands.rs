@@ -27,6 +27,7 @@ pub enum StickyKind {
     Morse,
     Encrypt,
     Advance,
+    OldEng,
 }
 
 impl StickyKind {
@@ -38,6 +39,7 @@ impl StickyKind {
             StickyKind::Morse => "morse",
             StickyKind::Encrypt => "encrypt",
             StickyKind::Advance => "advance",
+            StickyKind::OldEng => "oldeng",
         }
     }
 }
@@ -77,6 +79,7 @@ pub fn parse_sticky(input: &str) -> Option<StickySpec> {
         "morse" => StickyKind::Morse,
         "encrypt" => StickyKind::Encrypt,
         "advance" => StickyKind::Advance,
+        "oldeng" => StickyKind::OldEng,
         other if other.len() == 2 && lang::lookup(other).is_some() => StickyKind::Lang(other.to_string()),
         _ => return None,
     };
@@ -95,6 +98,8 @@ pub enum Command {
     Morse { text: String, channel: Option<String> },
     /// `/advance text`, `/advance-team text`, ... - rewrite into absurdly advanced wording.
     Advance { text: String, channel: Option<String> },
+    /// `/oldeng text`, `/oldeng-party text`, ... - rewrite into medieval English.
+    OldEng { text: String, channel: Option<String> },
     /// `/decode ....` - decode Morse locally, send nothing.
     Decode { text: String },
     /// `/encrypt text` - encrypt with the shared key and send the ENC1 token to the channel.
@@ -143,6 +148,7 @@ pub fn parse(input: &str) -> Command {
         "auto" => Command::Auto { text, channel },
         "morse" => Command::Morse { text, channel },
         "advance" => Command::Advance { text, channel },
+        "oldeng" | "medieval" => Command::OldEng { text, channel },
         "encrypt" => Command::Encrypt { text, channel },
         "detect" if channel.is_none() => Command::Detect { text },
         "decode" if channel.is_none() => Command::Decode { text },
@@ -189,6 +195,8 @@ pub fn help_text() -> String {
          /decode <morse>     Decode Morse code (nothing is sent)\n\
          /advance <message>  Rewrite the message in absurdly advanced wording and send it\n\
          /advance-team <msg> Same, to team chat (/advance-party for party chat)\n\
+         /oldeng <message>   Rewrite the message in medieval English (thou, art, doth) and send it\n\
+         /oldeng-team <msg>  Same, to team chat (/oldeng-party for party chat)\n\
          /encrypt <msg>      Encrypt with your shared key and send the ENC1 token publicly\n\
          /encrypt-team <m>   Same, to team chat (/encrypt-party for party chat)\n\
          /encrypt-<code> <m> Translate to that language first, then encrypt and send the token\n\
@@ -197,8 +205,9 @@ pub fn help_text() -> String {
          /languages          List available language codes (party chat; /languages-team, /languages-public)\n\
          /help               Show this reference\n\
          Sticky mode: type +ru (or +ru-team / +ru-party, +morse, +morse-team, +encrypt, +auto,\n\
-         +advance, any /<code>) once, then every message you type is sent that way until you\n\
-         type -ru (or the matching -morse / -encrypt / -auto / -advance ...). Slash commands\n\
+         +advance, +oldeng, any /<code>) once, then every message you type is sent that way\n\
+         until you type -ru (or the matching -morse / -encrypt / -auto / -advance / -oldeng\n\
+         ...). Slash commands\n\
          still work meanwhile.\n\
          Text without a slash is sent as typed to the configured outgoing channel.\n\n\
          Language codes: {}\n\
@@ -292,6 +301,21 @@ mod tests {
         assert!(parse_sticky("+advanced").is_none());
         assert!(help_text().contains("/advance"));
         assert!(help_text().contains("+advance"));
+    }
+
+    #[test]
+    fn parses_oldeng_commands() {
+        assert_eq!(parse("/oldeng hello friend"), Command::OldEng { text: "hello friend".into(), channel: None });
+        assert_eq!(parse("/oldeng-party hello"), Command::OldEng { text: "hello".into(), channel: Some("party".into()) });
+        assert_eq!(parse("/oldeng-team hello"), Command::OldEng { text: "hello".into(), channel: Some("team".into()) });
+        let on = parse_sticky("+oldeng").unwrap();
+        assert!(on.on);
+        assert_eq!(on.kind, StickyKind::OldEng);
+        let off = parse_sticky("-oldeng-team").unwrap();
+        assert!(!off.on);
+        assert_eq!(off.channel.as_deref(), Some("team"));
+        assert!(help_text().contains("/oldeng"));
+        assert!(help_text().contains("+oldeng"));
     }
 
     #[test]
