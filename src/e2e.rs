@@ -144,14 +144,7 @@ fn handle_conn(mut s: TcpStream, state: Arc<MockState>) {
         } else if ptype == 2 {
             state.commands.lock().unwrap().push(body.clone());
             let _ = write_packet(&mut s, id, 0, "");
-            // The Server-tab live polls (getpos / tf_lobby_debug) run alongside the chat
-            // queue; they must not consume the simulated "drop after N chat commands" window.
-            let live_poll = body == "getpos" || body == "tf_lobby_debug";
-            let cd = if live_poll {
-                0
-            } else {
-                state.drop_countdown.load(Ordering::SeqCst)
-            };
+            let cd = state.drop_countdown.load(Ordering::SeqCst);
             if cd > 0 {
                 state.drop_countdown.store(cd - 1, Ordering::SeqCst);
                 if cd == 1 {
@@ -1079,6 +1072,57 @@ pub fn run() -> i32 {
         tt_on && tt_said && group_ok && tt_off,
         format!("batch={:?}", tt_batch.iter().map(|c| no_progress(c)).collect::<Vec<_>>()),
     );
+
+    // ---- 11d. domination trash talk: 4 unanswered kills on the same victim -------------
+    let say_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk on".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before)
+                .any(|c| c == "say_party \"[Auto Trash Talk On]\"")
+        },
+        5000,
+    );
+    let say_after_on = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &[
+            "TestPlayer killed DomVictim with scattergun.",
+            "TestPlayer killed DomVictim with scattergun.",
+            "TestPlayer killed DomVictim with scattergun.",
+            "TestPlayer killed DomVictim with scattergun.",
+        ],
+    );
+    let dom_said = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_after_on)
+                .any(|c| c == "say \"domination on DomVictim. that's 4. sit down.\"")
+        },
+        8000,
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk off".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(3)
+                .any(|c| c == "say_party \"[Auto Trash Talk Off]\"")
+        },
+        5000,
+    );
+    c.check(
+        "domination trash talk: 4 unanswered kills on the same victim post a domination line",
+        dom_said,
+        format!("cmds={:?}", mock.say_commands().into_iter().skip(say_after_on).collect::<Vec<_>>()),
+    );
+    // Let the remaining single-kill burst flush (0.9 s after the last kill) before the next
+    // section captures its say_commands() baseline.
+    std::thread::sleep(Duration::from_millis(1500));
 
     // ---- 12. translation failure: nothing incomplete is sent -------------------------
     let mut broken = cfg.clone();

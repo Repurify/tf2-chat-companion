@@ -14,7 +14,7 @@ pub mod engine;
 pub mod history;
 pub mod lang;
 pub mod layout;
-pub mod match_info;
+pub mod domination;
 pub mod monitor;
 pub mod morse;
 pub mod oldeng;

@@ -1056,6 +1056,135 @@ pub fn burst_line(victims: &[&str], crit_like: bool, seq: u64) -> String {
     }
 }
 
+/// Domination trash-talk templates: `{name}` = the victim you just dominated (4 unanswered
+/// kills on the same victim, TF2's own domination rule).
+const DOMINATION_LINES: &[&str] = &[
+    "domination on {name}. that's 4. sit down.",
+    "{name} is dominated. 4 unanswered. no excuse.",
+    "4 kills on {name}. you're mine now.",
+    "dominated {name}. someone check on them.",
+    "{name} just got dominated. gg go next.",
+    "{name} is officially my property now.",
+    "domination complete: {name}. 4-0.",
+    "{name} got dominated. no notes needed.",
+    "that's a domination on {name}. accept it.",
+    "{name} couldn't answer 4 times. dominated.",
+    "call the scorekeeper: {name} is dominated.",
+    "dominating {name}. that's a lifestyle now.",
+    "{name} is my personal farm. 4 straight.",
+    "4 in a row on {name}. domination certified.",
+    "look up, {name}. you're dominated.",
+    "{name} is dominated. 4 times over.",
+    "{name} has left the conversation. dominated.",
+    "dominated {name}. that's not a phase.",
+    "{name} got outclassed 4 to nothing. dominated.",
+    "domination on {name}. ruthless.",
+    "another one: {name} is dominated.",
+    "{name} just learned what domination means.",
+    "4 clean kills on {name}. that's a domination.",
+    "{name} is dominated. try walking faster.",
+    "dominated {name} without breaking a sweat.",
+    "{name} can't answer the bell anymore. dominated.",
+    "domination on {name}. the killfeed speaks.",
+    "{name} ate 4. that's domination.",
+    "{name}: dominated. thanks for coming.",
+    "4 on {name}. call it a domination.",
+    "dominated {name}. better luck next respawn.",
+    "{name} got sent back 4 times. dominated.",
+    "domination clocked on {name}. clean.",
+    "{name} is dominated. skill issue, not lag.",
+    "4 unanswered on {name}. domination. simple.",
+    "{name} is done. dominated. next target.",
+    "dominated {name}. zero rebuttals given.",
+    "{name} got owned 4 times straight. dominated.",
+    "domination: {name}. case closed.",
+    "that's 4 unanswered on {name}. domination.",
+    "{name} is dominated and it wasn't close.",
+    "{name} got a front row seat to domination.",
+    "dominated {name}. that's the whole story.",
+    "{name} is my turf. dominated.",
+    "four rounds on {name}. owned and dominated.",
+    "{name} didn't stand a chance. dominated.",
+    "domination on {name}. too easy.",
+    "{name} is dominated. proof is in the killfeed.",
+    "{name}: dominated. moving on.",
+    "{name} just got dominated. read the room.",
+    "dominated {name}. not even mad, just better.",
+    "{name} needs a new hobby. dominated.",
+    "domination on {name}. the streak says hi.",
+    "{name} got wrecked 4 times. dominated.",
+    "{name} is dominated. someone call a medic.",
+    "dominated {name}. the respawn timer knows me.",
+    "{name} is done being a problem. dominated.",
+    "4 unanswered on {name}. domination, plain and simple.",
+    "{name} can't stop dying to me. dominated.",
+    "domination: {name}. 4 and oh.",
+    "{name} got dominated. zero notes.",
+    "{name} is dominated. you can stop trying.",
+    "dominated {name}. that's what 4 in a row looks like.",
+    "{name} is dominated. deserved.",
+    "domination on {name}, served 4 times.",
+    "{name} is officially dominated. congrats to me.",
+    "4 unanswered kills on {name}: domination.",
+    "dominated {name}. here to ruin your session.",
+    "{name} got dominated. no hard feelings.",
+    "{name} is dominated. next.",
+    "domination on {name}. 4 unanswered, 0 excuses.",
+];
+
+/// Revenge trash-talk templates: `{name}` = the former dominator you just killed.
+const REVENGE_LINES: &[&str] = &[
+    "revenge on {name}. domination cancelled.",
+    "{name} was dominating me. not anymore.",
+    "{name}'s domination is over. you're welcome.",
+    "revenge: {name} is back to nobody.",
+    "{name} thought they owned me. cute.",
+    "domination broken. {name}, it's over.",
+    "{name} got their revenge served cold by me.",
+    "revenge on {name}. tab closed.",
+    "{name} isn't dominating anyone anymore.",
+    "that's revenge on {name}. dominance revoked.",
+    "{name} lost their trophy. revenge.",
+    "revenge on {name}. 4 kills means nothing now.",
+    "{name}, your domination has been cancelled.",
+    "revenge served. {name} can sit back down.",
+    "{name} had a streak on me. had.",
+    "revenge on {name}. the debt is paid.",
+    "{name} is no longer my problem. revenge.",
+    "domination ended: {name} got caught slipping.",
+    "{name} said they dominated me. i disagree.",
+    "revenge on {name}. check the killfeed.",
+    "{name} lost the bragging rights. revenge.",
+    "one kill is all it takes: {name}, revenge.",
+    "{name}'s little domination era is finished.",
+    "revenge on {name}. perfectly balanced.",
+];
+
+/// Picks and renders a domination trash-talk line for `victim` (`seq` rotates the pool).
+/// Output is ASCII only and stays within TF2's chat budget.
+pub fn domination_line(victim: &str, seq: u64) -> String {
+    let pool = DOMINATION_LINES;
+    let mut s = render(pool[(seq as usize) % pool.len()], victim);
+    if s.chars().count() > 120 {
+        let mut c: String = s.chars().take(117).collect();
+        c.push_str("...");
+        s = c;
+    }
+    s
+}
+
+/// Picks and renders a revenge trash-talk line for `victim` (the former dominator).
+pub fn revenge_line(victim: &str, seq: u64) -> String {
+    let pool = REVENGE_LINES;
+    let mut s = render(pool[(seq as usize) % pool.len()], victim);
+    if s.chars().count() > 120 {
+        let mut c: String = s.chars().take(117).collect();
+        c.push_str("...");
+        s = c;
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1343,5 +1472,27 @@ mod tests {
         for t in WITH_VICTIM {
             assert!(render(t, "SomeLongVictimNameHere").chars().count() <= 120, "{t}");
         }
+    }
+
+    #[test]
+    fn domination_and_revenge_pools_are_ascii_and_rotate() {
+        assert!(DOMINATION_LINES.len() >= 60, "domination pool too small");
+        assert!(REVENGE_LINES.len() >= 20, "revenge pool too small");
+        for t in DOMINATION_LINES.iter().chain(REVENGE_LINES.iter()) {
+            assert!(t.is_ascii(), "non-ascii template: {t}");
+            assert!(t.contains("{name}"), "template without {{name}}: {t}");
+            let line = render(t, "SomeLongVictimNameHere");
+            assert!(line.is_ascii(), "{line}");
+            assert!(line.chars().count() <= 120, "{line}");
+            // unicode victim names never leak non-ascii into the line
+            let l2 = render(t, "♃†курица");
+            assert!(l2.is_ascii(), "{l2}");
+        }
+        let a = domination_line("VictimOne", 0);
+        let b = domination_line("VictimOne", 1);
+        assert_ne!(a, b);
+        assert!(a.contains("VictimOne"));
+        let r1 = revenge_line("Bully", 0);
+        assert!(r1.contains("Bully"));
     }
 }

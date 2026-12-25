@@ -21,10 +21,10 @@ use crate::chat::{self, Channel};
 use crate::commands::{self, Command};
 use crate::config::{self, AppConfig};
 use crate::crypto;
+use crate::domination::{DomEvent, DomTracker};
 use crate::history::{self, HistoryEntry, HistoryStore};
 use crate::lang;
 use crate::layout;
-use crate::match_info;
 use crate::monitor::{self, MonitorEvent, MonitorStatus};
 use crate::morse;
 use crate::rcon::{RconClient, RconEvent};
@@ -113,8 +113,6 @@ pub struct SharedState {
     pub active_translations: usize,
     /// Active sticky mode label, e.g. "+ru → public" (empty = none).
     pub sticky: String,
-    /// Live server / match info for the Server tab.
-    pub live: match_info::LiveInfo,
 }
 
 /// Player-name comparison that ignores case and zero-width/bidi decorations. Some TF2 names
@@ -445,35 +443,9 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         provider_used: None,
         last_compact: Instant::now(),
         sticky: None,
-        server_info: match_info::ServerInfo::default(),
-        status_rows: HashMap::new(),
-        lobby: match_info::LobbyInfo::default(),
-        lobby_query_id: None,
-        lobby_query_at: Instant::now(),
-        lobby_buf: String::new(),
-        lobby_known: false,
-        last_lobby_query: Instant::now() - Duration::from_secs(60),
-        getpos_id: None,
-        getpos_sent_at: Instant::now(),
-        last_getpos_query: Instant::now() - Duration::from_millis(200),
-        getpos_prev: None,
-        self_pos: None,
-        self_angles: None,
-        speed2d: 0.0,
-        speed3d: 0.0,
-        speed_vz: 0.0,
-        me_class: None,
-        me_class_weapon: String::new(),
-        me_weapons: Vec::new(),
-        me_kills: 0,
-        me_deaths: 0,
-        me_streak: 0,
-        me_best_streak: 0,
-        dom: match_info::DomTracker::default(),
-        player_class: HashMap::new(),
-        player_kd: HashMap::new(),
-        feed_kills: VecDeque::new(),
-        feed_events: VecDeque::new(),
+        dom: DomTracker::default(),
+        dom_talk_seq: 0,
+        revenge_seq: 0,
     };
     let _ = std::thread::Builder::new().name("engine".into()).spawn(move || {
         crate::sys::lower_current_thread_priority();
@@ -778,40 +750,11 @@ struct Engine {
     last_compact: Instant,
     /// Sticky mode: while set, every plain message the local player types is sent through it.
     sticky: Option<commands::StickySpec>,
-    // ---- Server tab live data ----
-    server_info: match_info::ServerInfo,
-    /// sid -> (row, last seen) from `status` lines in console.log.
-    status_rows: HashMap<String, (match_info::StatusRow, Instant)>,
-    lobby: match_info::LobbyInfo,
-    lobby_query_id: Option<i32>,
-    lobby_query_at: Instant,
-    lobby_buf: String,
-    lobby_known: bool,
-    last_lobby_query: Instant,
-    getpos_id: Option<i32>,
-    getpos_sent_at: Instant,
-    last_getpos_query: Instant,
-    getpos_prev: Option<(Instant, [f64; 3])>,
-    self_pos: Option<[f64; 3]>,
-    self_angles: Option<[f64; 3]>,
-    speed2d: f32,
-    speed3d: f32,
-    speed_vz: f32,
-    me_class: Option<&'static str>,
-    me_class_weapon: String,
-    me_weapons: Vec<String>,
-    me_kills: u32,
-    me_deaths: u32,
-    me_streak: u32,
-    me_best_streak: u32,
-    /// Killfeed-reconstructed dominations/revenge (TF2's 4-unanswered-kill rule).
-    dom: match_info::DomTracker,
-    /// normalized player name -> class guess (from killfeed weapons).
-    player_class: HashMap<String, String>,
-    /// normalized player name -> (kills, deaths) from killfeed.
-    player_kd: HashMap<String, (u32, u32)>,
-    feed_kills: VecDeque<match_info::KillView>,
-    feed_events: VecDeque<String>,
+    /// Killfeed-reconstructed domination/revenge tracker for the local player.
+    dom: DomTracker,
+    /// Rotation counters for the domination / revenge trash-talk pools.
+    dom_talk_seq: u64,
+    revenge_seq: u64,
 }
 
 impl Engine {
@@ -923,97 +866,6 @@ impl Engine {
             s.cache_len = self.svc.cache_len();
             s.active_translations = self.pending_jobs.len();
             s.sticky = self.sticky_label();
-            s.live = self.build_live();
-        }
-    }
-
-    /// Snapshots the Server tab live data from the engine's internal state.
-    fn build_live(&self) -> match_info::LiveInfo {
-        let mut team_by_sid: HashMap<&str, String> = HashMap::new();
-        for m in &self.lobby.members {
-            let label = match_info::team_label(&m.team);
-            if !label.is_empty() {
-                team_by_sid.insert(m.sid.as_str(), label);
-            }
-        }
-        let own_key = norm_name(&self.own_name);
-        let own_sid = self.own_steam_id.clone();
-        let mut players: Vec<match_info::PlayerView> = Vec::new();
-        for (row, _) in self.status_rows.values() {
-            let key = norm_name(&row.name);
-            let (kills, deaths) = self.player_kd.get(&key).copied().unwrap_or((0, 0));
-            players.push(match_info::PlayerView {
-                sid: row.sid.clone(),
-                name: row.name.clone(),
-                connected: row.connected.clone(),
-                ping: row.ping.clone(),
-                state: row.state.clone(),
-                team: team_by_sid.get(row.sid.as_str()).cloned().unwrap_or_default(),
-                is_me: own_sid.as_deref() == Some(row.sid.as_str()) || (!own_key.is_empty() && key == own_key),
-                class_guess: self.player_class.get(&key).cloned().unwrap_or_default(),
-                kills,
-                deaths,
-                dominates: self.dom.dominates(&row.name),
-                dominated_by: self.dom.dominated_by(&row.name),
-            });
-        }
-        // Lobby members missing from the status list (very new joins, pending invites).
-        for m in &self.lobby.members {
-            if players.iter().any(|p| p.sid == m.sid) {
-                continue;
-            }
-            let name = self.names.get(&m.sid).cloned().unwrap_or_else(|| m.sid.clone());
-            let key = norm_name(&name);
-            let (kills, deaths) = self.player_kd.get(&key).copied().unwrap_or((0, 0));
-            players.push(match_info::PlayerView {
-                sid: m.sid.clone(),
-                name: name.clone(),
-                connected: String::new(),
-                ping: String::new(),
-                state: if m.pending { "pending".into() } else { "lobby".into() },
-                team: match_info::team_label(&m.team),
-                is_me: own_sid.as_deref() == Some(m.sid.as_str()) || (!own_key.is_empty() && key == own_key),
-                class_guess: self.player_class.get(&key).cloned().unwrap_or_default(),
-                kills,
-                deaths,
-                dominates: self.dom.dominates(&name),
-                dominated_by: self.dom.dominated_by(&name),
-            });
-        }
-        players.sort_by(|a, b| {
-            a.team.cmp(&b.team).then_with(|| {
-                let pa: i32 = a.ping.parse().unwrap_or(9999);
-                let pb: i32 = b.ping.parse().unwrap_or(9999);
-                pa.cmp(&pb).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            })
-        });
-        match_info::LiveInfo {
-            server: self.server_info.clone(),
-            players,
-            lobby_id: self.lobby.id.clone(),
-            lobby_pending: self.lobby.pending,
-            lobby_known: self.lobby_known,
-            me: match_info::MeInfo {
-                class_guess: self.me_class.map(|c| c.to_string()),
-                class_weapon: self.me_class_weapon.clone(),
-                weapons: self.me_weapons.clone(),
-                kills: self.me_kills,
-                deaths: self.me_deaths,
-                streak: self.me_streak,
-                best_streak: self.me_best_streak,
-                dominating: self.dom.dominates(&self.own_name),
-                dominated_by: self.dom.dominated_by(&self.own_name),
-            },
-            speed: match_info::SpeedReadout {
-                speed2d: self.speed2d,
-                speed3d: self.speed3d,
-                vz: self.speed_vz,
-                pos: self.self_pos.map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]),
-                angles: self.self_angles.map(|a| [a[0] as f32, a[1] as f32, a[2] as f32]),
-                ready: self.self_pos.is_some(),
-            },
-            kills: self.feed_kills.iter().cloned().collect(),
-            events: self.feed_events.iter().cloned().collect(),
         }
     }
 
@@ -1243,16 +1095,6 @@ impl Engine {
     }
 
     fn on_rcon_reply(&mut self, id: i32, body: &str) {
-        if Some(id) == self.lobby_query_id {
-            self.lobby_buf.push_str(body);
-            self.lobby_buf.push('\n');
-            return;
-        }
-        if Some(id) == self.getpos_id {
-            self.getpos_id = None;
-            self.apply_getpos(body);
-            return;
-        }
         if Some(id) == self.status_query_id {
             self.status_buf.push_str(body);
             self.status_buf.push('\n');
@@ -1660,62 +1502,6 @@ impl Engine {
         if self.rcon_state == RconState::Connected && now.duration_since(self.last_status_query) > Duration::from_secs(25) {
             self.request_status(1000);
         }
-        // ---- Server tab live polling --------------------------------------------------
-        // Status rows older than the poll cadence (25 s) are dropped.
-        self.status_rows.retain(|_, (_, seen)| seen.elapsed() < Duration::from_secs(75));
-        // Finalize a tf_lobby_debug reply (GC lobby roster: SteamIDs + teams).
-        if self.lobby_query_id.is_some() && self.lobby_query_at.elapsed() >= Duration::from_millis(350) {
-            self.lobby_query_id = None;
-            let buf = std::mem::take(&mut self.lobby_buf);
-            if let Some(info) = match_info::parse_lobby_debug(&buf) {
-                let changed = self.lobby.id != info.id || self.lobby.members.len() != info.members.len();
-                self.lobby = info;
-                self.lobby_known = true;
-                if changed {
-                    self.dbg(&format!(
-                        "lobby: id {} members {} pending {}",
-                        self.lobby.id,
-                        self.lobby.members.len(),
-                        self.lobby.pending
-                    ));
-                }
-            } else if buf.to_ascii_lowercase().contains("failed to find lobby") {
-                self.lobby = match_info::LobbyInfo::default();
-                self.lobby_known = false;
-            }
-        }
-        if self.rcon_state == RconState::Connected
-            && self.tf2_running
-            && self.lobby_query_id.is_none()
-            && now.duration_since(self.last_lobby_query) > Duration::from_secs(30)
-        {
-            self.last_lobby_query = now;
-            if let Ok(mut c) = self.rcon.lock() {
-                if let Ok(id) = c.send("tf_lobby_debug") {
-                    self.lobby_query_id = Some(id);
-                    self.lobby_query_at = now;
-                    self.lobby_buf.clear();
-                }
-            }
-        }
-        // Own position/velocity: poll `getpos` ~10x/s while connected; replies arrive on the
-        // RCON channel and never reach console.log.
-        if self.getpos_id.is_some() && now.duration_since(self.getpos_sent_at) > Duration::from_millis(400) {
-            self.getpos_id = None;
-        }
-        if self.rcon_state == RconState::Connected
-            && self.tf2_running
-            && self.getpos_id.is_none()
-            && now.duration_since(self.last_getpos_query) >= Duration::from_millis(100)
-        {
-            self.last_getpos_query = now;
-            if let Ok(mut c) = self.rcon.lock() {
-                if let Ok(id) = c.send("getpos") {
-                    self.getpos_id = Some(id);
-                    self.getpos_sent_at = now;
-                }
-            }
-        }
         // Refresh our own name regularly so in-game renames are picked up without a restart.
         if self.rcon_state == RconState::Connected
             && self.name_query_id.is_none()
@@ -1793,6 +1579,20 @@ impl Engine {
             || line.contains("EntSelectSpawnPoint")
         {
             self.apply_console_logging("map load");
+            // New map = fresh match state: drop tracked domination relations.
+            self.dom.reset();
+        }
+        // Changing teams clears nemesis relations in TF2 (RemoveNemesisRelationships); we
+        // only track the local player's pairs, so a team switch / our own auto-balance
+        // resets everything.
+        if line.starts_with("You have switched to team ")
+            || line.contains(" was moved to the other team for game balance")
+                && same_player_name(
+                    line.split(" was moved to the other team for game balance").next().unwrap_or("").trim(),
+                    &self.own_name,
+                )
+        {
+            self.dom.reset();
         }
         // TF2's client `status` player list is printed to console.log; the RCON reply body for
         // `status` is empty on current builds. Learn player names / our own SteamID from these
@@ -1801,195 +1601,16 @@ impl Engine {
         // `#` check or status lines are never recognised on timestamped logs.
         let status_line = chat::strip_timestamp_prefix(line).unwrap_or(line);
         let trimmed_line = status_line.trim_start();
-        // Server header lines of a `status` block ("hostname: ...", "map     : ..."). A
-        // different hostname/map means we're somewhere else: drop the old live state.
-        let old_host = self.server_info.hostname.clone();
-        let old_map = self.server_info.map.clone();
-        if self.server_info.apply_line(trimmed_line) {
-            let host_changed = !old_host.is_empty()
-                && !self.server_info.hostname.is_empty()
-                && self.server_info.hostname != old_host;
-            let map_changed = !old_map.is_empty()
-                && !self.server_info.map.is_empty()
-                && self.server_info.map != old_map;
-            if host_changed || map_changed {
-                self.reset_live_state("server/map change");
-            }
-        }
         if trimmed_line.starts_with('#') && trimmed_line.contains("[U:1:") {
             self.apply_status(trimmed_line);
-            if let Some(row) = match_info::parse_player_row(trimmed_line) {
-                self.status_rows.insert(row.sid.clone(), (row, Instant::now()));
-            }
         }
-        if let Some(ev) = match_info::parse_event_line(status_line) {
-            self.push_event(ev);
-        }
-        self.on_roster_line(status_line);
         if let Some(m) = chat::parse_chat_line(line) {
             self.on_chat(m);
         } else {
             // Not a chat line: the TF2 killfeed also prints to console.log
-            // ("Killer killed Victim with weapon. (crit)") - feed the live tracker and
-            // auto trash talk / death excuses.
-            self.record_live_killfeed(status_line);
+            // ("Killer killed Victim with weapon. (crit)") - feed it to auto trash talk.
             self.on_killfeed(status_line);
         }
-    }
-
-    fn push_event(&mut self, text: String) {
-        if self.feed_events.len() >= 24 {
-            self.feed_events.pop_front();
-        }
-        self.feed_events.push_back(text);
-    }
-
-    fn reset_live_state(&mut self, why: &str) {
-        self.dbg(&format!("live info reset ({why})"));
-        self.status_rows.clear();
-        self.lobby = match_info::LobbyInfo::default();
-        self.lobby_known = false;
-        self.dom.reset();
-        self.player_class.clear();
-        self.player_kd.clear();
-        self.feed_kills.clear();
-        self.feed_events.clear();
-        self.getpos_prev = None;
-        self.me_kills = 0;
-        self.me_deaths = 0;
-        self.me_streak = 0;
-        self.me_weapons.clear();
-    }
-
-    /// Disconnects / auto-balance / own team switch clear a player's nemesis relations, like
-    /// TF2's RemoveNemesisRelationships does on team change and disconnect.
-    fn on_roster_line(&mut self, line: &str) {
-        let l = line.trim();
-        if l.is_empty() || l.len() > 200 || l.contains(" : ") {
-            return;
-        }
-        let mut who: Option<String> = None;
-        if let Some(n) = l.strip_suffix(" disconnected") {
-            who = Some(n.to_string());
-        } else if let Some(n) = l.strip_suffix(" has been idle for too long and has been kicked") {
-            who = Some(n.to_string());
-        } else if let Some(n) = l.strip_suffix(" was moved to the other team for game balance") {
-            who = Some(n.to_string());
-        } else if l.starts_with("You have switched to team ") && !self.own_name.is_empty() {
-            who = Some(self.own_name.clone());
-        }
-        if let Some(name) = who {
-            let key = norm_name(&name);
-            self.dom.on_leave(&name);
-            self.player_class.remove(&key);
-            self.player_kd.remove(&key);
-            self.dbg(&format!("roster event: {name} (relations cleared)"));
-        }
-    }
-
-    /// Updates the Server tab killfeed, per-player stats/class guesses and the domination
-    /// tracker for every kill the console logs (the client's killfeed prints all kills).
-    fn record_live_killfeed(&mut self, line: &str) {
-        let Some(k) = crate::trashtalk::parse_kill(line) else {
-            return;
-        };
-        let teamkill = k.victim.starts_with("his teammate ");
-        let victim_clean = k.victim.strip_prefix("his teammate ").unwrap_or(&k.victim).trim().to_string();
-        if victim_clean.is_empty() {
-            return;
-        }
-        let own_kill = !teamkill && !self.own_name.is_empty() && same_player_name(&k.killer, &self.own_name);
-        let own_death = !teamkill && !self.own_name.is_empty() && !own_kill && same_player_name(&victim_clean, &self.own_name);
-        let is_world = k.weapon.eq_ignore_ascii_case("world");
-        let weapon_label = match_info::weapon_label(&k.weapon);
-        if !teamkill {
-            let kk = norm_name(&k.killer);
-            let vk = norm_name(&victim_clean);
-            if !is_world {
-                if let Some(cls) = crate::trashtalk::weapon_class(&k.weapon) {
-                    self.player_class.insert(kk.clone(), cls.to_string());
-                    if own_kill {
-                        self.me_class = Some(cls);
-                        self.me_class_weapon = k.weapon.clone();
-                    }
-                }
-                let e = self.player_kd.entry(kk).or_insert((0, 0));
-                e.0 = e.0.saturating_add(1);
-                if own_kill {
-                    self.me_kills = self.me_kills.saturating_add(1);
-                    self.me_streak = self.me_streak.saturating_add(1);
-                    self.me_best_streak = self.me_best_streak.max(self.me_streak);
-                    if !self.me_weapons.iter().any(|w| w.eq_ignore_ascii_case(&weapon_label)) {
-                        self.me_weapons.push(weapon_label.clone());
-                    }
-                }
-                if let Some(ev) = self.dom.on_kill(&k.killer, &victim_clean) {
-                    let me_key = norm_name(&self.own_name);
-                    let msg = match &ev {
-                        match_info::DomEvent::Domination { dominator, victim, total } => {
-                            if !me_key.is_empty() && norm_name(dominator) == me_key {
-                                format!(
-                                    "DOMINATION: you are dominating {} ({} active)",
-                                    victim, total
-                                )
-                            } else if !me_key.is_empty() && norm_name(victim) == me_key {
-                                format!("{} is dominating you", dominator)
-                            } else {
-                                format!("{} is dominating {}", dominator, victim)
-                            }
-                        }
-                        match_info::DomEvent::Revenge { avenger, former_dominator } => {
-                            if !me_key.is_empty() && norm_name(avenger) == me_key {
-                                format!("REVENGE: you ended {}'s domination", former_dominator)
-                            } else if !me_key.is_empty() && norm_name(former_dominator) == me_key {
-                                format!("{} got revenge on you", avenger)
-                            } else {
-                                format!("{} got revenge on {}", avenger, former_dominator)
-                            }
-                        }
-                    };
-                    self.dbg(&format!("killfeed domination event: {msg}"));
-                    self.push_event(msg);
-                }
-            }
-            let e = self.player_kd.entry(vk).or_insert((0, 0));
-            e.1 = e.1.saturating_add(1);
-            if own_death {
-                self.me_deaths = self.me_deaths.saturating_add(1);
-                self.me_streak = 0;
-            }
-        }
-        if self.feed_kills.len() >= 40 {
-            self.feed_kills.pop_front();
-        }
-        self.feed_kills.push_back(match_info::KillView {
-            killer: k.killer.clone(),
-            victim: victim_clean,
-            weapon: weapon_label,
-            crit: k.crit,
-            own_kill,
-            own_death,
-            at: Instant::now(),
-        });
-    }
-
-    fn apply_getpos(&mut self, body: &str) {
-        let t = Instant::now();
-        let Some((pos, ang)) = match_info::parse_getpos(body) else {
-            return;
-        };
-        if let Some((pt, ppos)) = self.getpos_prev {
-            let dt = (t - pt).as_secs_f64();
-            if dt > 0.001 && dt < 1.5 {
-                let (v2, v3, vz) = match_info::speed_from(ppos, pos, dt);
-                self.speed2d = v2;
-                self.speed3d = v3;
-                self.speed_vz = vz;
-            }
-        }
-        self.getpos_prev = Some((t, pos));
-        self.self_pos = Some(pos);
-        self.self_angles = Some(ang);
     }
 
     /// Party chat lines arrive as `[PartyClientDbg] [Chat] [U:1:...] ...`: resolve the SteamID to
@@ -3253,20 +2874,71 @@ impl Engine {
     /// Killfeed handler: own kills -> trash talk (when enabled); own deaths -> death excuses
     /// (when enabled). Both are read from the same console.log killfeed lines.
     fn on_killfeed(&mut self, line: &str) {
-        if (!self.cfg.trash_talk && !self.cfg.death_say) || self.own_name.trim().is_empty() {
+        if self.own_name.trim().is_empty() {
             return;
         }
         let Some(k) = crate::trashtalk::parse_kill(line) else {
             return;
         };
-        let own_kill = same_player_name(&k.killer, &self.own_name);
-        let own_death = same_player_name(&k.victim, &self.own_name);
-        if own_kill && !own_death && self.cfg.trash_talk {
+        let teamkill = k.victim.starts_with("his teammate ");
+        let victim_clean = k
+            .victim
+            .strip_prefix("his teammate ")
+            .unwrap_or(&k.victim)
+            .trim()
+            .to_string();
+        if victim_clean.is_empty() {
+            return;
+        }
+        let own_kill = !teamkill
+            && same_player_name(&k.killer, &self.own_name)
+            && !same_player_name(&victim_clean, &self.own_name);
+        let own_death = !teamkill && !own_kill && same_player_name(&victim_clean, &self.own_name);
+        // Domination tracking: TF2's own rule (server source: CalcDominationAndRevenge +
+        // TrackKillStats) - 4 unanswered kills on the same victim starts a domination, the
+        // dominated player killing their dominator earns revenge and clears it. Only the
+        // local player's pairs matter here; team kills and "world" deaths never count.
+        let is_world = k.weapon.eq_ignore_ascii_case("world");
+        let dom_event = if (own_kill || own_death) && !teamkill && !is_world {
+            if own_kill {
+                self.dom.on_kill(&self.own_name, &victim_clean)
+            } else {
+                self.dom.on_kill(&k.killer, &self.own_name)
+            }
+        } else {
+            None
+        };
+        if own_kill && self.cfg.trash_talk {
+            match &dom_event {
+                Some(DomEvent::Domination { victim, .. }) => {
+                    let seq = self.dom_talk_seq;
+                    self.dom_talk_seq = seq.wrapping_add(1);
+                    let msg = crate::trashtalk::domination_line(victim, seq);
+                    let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+                    self.dbg(&format!("killfeed: DOMINATION on {victim} -> trash talk: {msg}"));
+                    self.send_plain_message(&msg, ch);
+                    self.trash_burst_last = Instant::now();
+                    return;
+                }
+                Some(DomEvent::Revenge { former_dominator, .. }) => {
+                    let seq = self.revenge_seq;
+                    self.revenge_seq = seq.wrapping_add(1);
+                    let msg = crate::trashtalk::revenge_line(former_dominator, seq);
+                    let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+                    self.dbg(&format!(
+                        "killfeed: REVENGE on {former_dominator} -> trash talk: {msg}"
+                    ));
+                    self.send_plain_message(&msg, ch);
+                    self.trash_burst_last = Instant::now();
+                    return;
+                }
+                _ => {}
+            }
             let class = crate::trashtalk::weapon_class(&k.weapon);
             let crit_like = k.crit || k.headshot || crate::trashtalk::is_one_shot(&k.weapon);
             let headshot = (k.crit || k.headshot) && crate::trashtalk::is_headshot_weapon(&k.weapon);
             self.trash_burst.push(PendingKill {
-                victim: k.victim.clone(),
+                victim: victim_clean,
                 weapon: k.weapon.clone(),
                 class,
                 crit: k.crit,
