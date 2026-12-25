@@ -131,13 +131,13 @@ const CLASS_LINES: &[(&str, &[&str])] = &[
         "scout 1, {name} 0.",
         "{name} couldn't keep up.",
         "{name} got double jumped on.",
-        "soda popper said hi, {name}.",
+        "scout said hi, {name}.",
         "{name} can't catch what they can't see.",
         "blink and you're back in spawn, {name}.",
         "scout's faster than {name}'s reaction time.",
         "{name} got outflanked by a scout.",
         "run faster, {name}.",
-        "{name} got pipped by a scattergun.",
+        "{name} got outgunned by a scout.",
         "{name} lost to a guy with a bat.",
         "{name} couldn't touch me.",
         "quick, fast, and {name} still lost.",
@@ -604,6 +604,15 @@ const WEAPON_LINES: &[(&str, &[&str])] = &[
         "{name} got scattered.",
         "{name} got two-tapped.",
         "scattergun says hi, {name}.",
+    ]),
+    // TF2's console killfeed prints Force-a-Nature as `pep_pistol` (its entity class), not
+    // `force_a_nature`; keep both needles pointing at the same pool.
+    ("pep_pistol", &[
+        "{name} got pushed off the planet.",
+        "FaN says bye, {name}.",
+        "{name} got launched.",
+        "{name} got flung.",
+        "{name} went flying.",
     ]),
     ("force_a_nature", &[
         "{name} got pushed off the planet.",
@@ -1694,6 +1703,27 @@ mod tests {
         for t in WITH_VICTIM {
             assert!(render(t, "SomeLongVictimNameHere").chars().count() <= 120, "{t}");
         }
+    }
+
+    #[test]
+    fn force_a_nature_killfeed_token_uses_fan_pool() {
+        // The console killfeed token for Force-a-Nature is `pep_pistol`, not `force_a_nature`.
+        let p = weapon_pool("pep_pistol").expect("pep_pistol maps to a weapon pool");
+        let p2 = weapon_pool("force_a_nature").expect("force_a_nature maps to a weapon pool");
+        assert_eq!(p, p2);
+        let l = line_for(
+            "Bob",
+            KillStyle { weapon: "pep_pistol", class: Some("scout"), crit: false, headshot: false },
+            0,
+            &[],
+        );
+        assert!(l.contains("planet") || l.contains("FaN") || l.contains("launched") || l.contains("flung") || l.contains("flying"), "{l}");
+        let scout = CLASS_LINES.iter().find(|(c, _)| *c == "scout").unwrap().1;
+        for t in scout {
+            assert!(!t.to_lowercase().contains("soda popper"), "class pool names a specific unlock: {t}");
+        }
+        let l = line_for("Bob", plain(Some("scout")), 2, &[]);
+        assert!(!l.to_lowercase().contains("soda popper"), "{l}");
     }
 
     #[test]
