@@ -214,6 +214,14 @@ also cleared automatically on every restart (starts empty when the app launches)
   - Top: queue strip when messages are waiting (progress, Pause/Resume, Clear).
   - A status line under the input shows the last engine notice (e.g. "Sent привет to public").
 - **Commands** — the command reference: language commands (every valid code), `/detect`, `/morse`, `/decode`, `/encrypt`, `/decrypt`, `/languages`, `/help`, the `-team` / `-party` / `-public` suffixes and where to type them.
+- **Server** — live match info (no cheats, no injection, `sv_cheats 0`):
+  - **Server**: hostname, map, tags, player counts, matchmaking lobby id (from `tf_lobby_debug` + `status`).
+  - **You**: live speed in u/s (2D + vertical/3D), position x/y/z and yaw/pitch (polled from `getpos` 10×/s — same numbers as the HUD speedometer; own player only), inferred class (from your last kill weapon), weapons you've got kills with this session, K / D / streak, and **Dominating / Dominated by** lists.
+  - **Players**: everyone on the server grouped by team (Defenders / Invaders from the lobby; Unassigned on community servers), with inferred class, K/D (killfeed), ping, time connected; your row is highlighted; hover a name for their domination lists.
+  - **Killfeed**: recent kills (weapon + CRIT), your kills highlighted green and deaths red.
+  - **Events + dominations**: objective captures/defends, auto-balance, and domination/revenge events.
+  - **How dominations are worked out**: TF2 does not print its domination event to the console, and every command that would (`cl_showevents`, `net_showevents`, `cl_showents`, entity dumps) needs `sv_cheats 1`. Instead the app applies the game's own server rule to the killfeed (which logs every kill): 4 unanswered kills on the same victim = domination (`TF_KILLS_DOMINATION = 4`); the dominated player killing their dominator = revenge, which clears it; other kills do not. Counts are tracked for all players.
+  - **Not available**: other players' positions, health, and exact class (class is inferred from kill weapons), hats/cosmetics/loadouts, and true `player_domination` events — none of these are exposed to the client console or RCON without cheats.
 - **Encryption** — shared key, fingerprint, relay toggle, usage notes.
 - **Settings** — RCON / TF2 folder, Translation (provider + key, target language, incoming
   channels, relay destination, Morse options), Commands (chat commands, min gap),

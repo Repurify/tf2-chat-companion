@@ -144,7 +144,14 @@ fn handle_conn(mut s: TcpStream, state: Arc<MockState>) {
         } else if ptype == 2 {
             state.commands.lock().unwrap().push(body.clone());
             let _ = write_packet(&mut s, id, 0, "");
-            let cd = state.drop_countdown.load(Ordering::SeqCst);
+            // The Server-tab live polls (getpos / tf_lobby_debug) run alongside the chat
+            // queue; they must not consume the simulated "drop after N chat commands" window.
+            let live_poll = body == "getpos" || body == "tf_lobby_debug";
+            let cd = if live_poll {
+                0
+            } else {
+                state.drop_countdown.load(Ordering::SeqCst)
+            };
             if cd > 0 {
                 state.drop_countdown.store(cd - 1, Ordering::SeqCst);
                 if cd == 1 {

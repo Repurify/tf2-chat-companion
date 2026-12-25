@@ -18,6 +18,9 @@
 - Morse code encoder/decoder; incoming Morse is decoded and relayed as [MORSE DECODED]
 - Shared-key chat encryption (ChaCha20-Poly1305, ENC1. tokens); long messages split into several tokens
 - Self-updater via GitHub releases; DPAPI-encrypted secrets; Arabic presentation-form shaping for TF2
+- Server tab (live match info, no cheats, sv_cheats 0): roster grouped by team (tf_lobby_debug SteamID+team merged with the status player list: name, ping, time), inferred class per player from killfeed weapons, K/D/streak, live own speed/position/angles via getpos polling (like a HUD speedometer but in the app), weapons used this session, recent killfeed and objective events
+- Domination/revenge tracking reconstructed from the console killfeed with TF2's server rule: 4 unanswered kills on the same victim = domination (TF_KILLS_DOMINATION=4), victim killing their dominator = revenge and clears it; DOMINATION/REVENGE events + Dominating/Dominated by lists for you and in player tooltips
+- Server tab limits: class is inferred from weapons; hats/cosmetics, full loadouts, other players' positions/health and true player_domination events are not exposed without cheats
 - Requirements: Windows 10/11, Team Fortress 2 launch options -usercon -condebug, client RCON in autoexec.cfg (ip 0.0.0.0, hostport 27015, rcon_password, net_start)
 
 ## Facts

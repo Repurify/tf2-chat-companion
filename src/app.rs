@@ -25,17 +25,19 @@ use crate::updater;
 enum Page {
     Translator,
     Commands,
+    Server,
     Encryption,
     Settings,
 }
 
 impl Page {
-    const ALL: [Page; 4] = [Page::Translator, Page::Commands, Page::Encryption, Page::Settings];
+    const ALL: [Page; 5] = [Page::Translator, Page::Commands, Page::Server, Page::Encryption, Page::Settings];
 
     fn label(self) -> &'static str {
         match self {
             Page::Translator => "Translator",
             Page::Commands => "Commands",
+            Page::Server => "Server",
             Page::Encryption => "Encryption",
             Page::Settings => "Settings",
         }
@@ -496,6 +498,7 @@ impl App {
             .show(ctx, |ui| match self.page {
                 Page::Translator => self.page_translator(ui, &shared),
                 Page::Commands => self.page_commands(ui),
+                Page::Server => self.page_server(ui, &shared),
                 Page::Encryption => self.page_encryption(ui),
                 Page::Settings => self.page_settings(ui, &shared),
             });
@@ -520,8 +523,10 @@ impl App {
             }
         }
         // Repaint pacing: fast while the window is in the foreground; slow when it is unfocused
-        // in the background so it does not steal GPU time / frame pacing from TF2.
-        ctx.request_repaint_after(Duration::from_millis(if focused { 150 } else { 750 }));
+        // in the background so it does not steal GPU time / frame pacing from TF2. The Server
+        // tab polls live speed/roster values, so it gets a slightly faster pace while focused.
+        let fast = self.page == Page::Server && focused;
+        ctx.request_repaint_after(Duration::from_millis(if fast { 100 } else if focused { 150 } else { 750 }));
     }
 
     // =========================================================================================
@@ -808,6 +813,254 @@ impl App {
                  • Plain text without a slash is sent as-is to the outgoing channel (public chat by default).\n\
                  Only the commands listed above exist - /exec, /rcon_password or any other /… text is ignored and never executed.",
             )).wrap());
+        });
+    }
+
+    // =========================================================================================
+    // Server
+    // =========================================================================================
+
+    fn page_server(&mut self, ui: &mut egui::Ui, shared: &SharedState) {
+        let live = &shared.live;
+        ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            let width = ui.available_width();
+            ui.set_max_width(width);
+
+            // ---- server header -------------------------------------------------------------
+            section_heading(ui, "SERVER");
+            let s = &live.server;
+            if s.hostname.is_empty() && live.players.is_empty() {
+                ui.add(egui::Label::new(faint(
+                    "Waiting for a server… join a map in TF2 - the roster (tf_lobby_debug + status), killfeed and your own speed appear here automatically.",
+                )).wrap());
+            } else {
+                let host = if s.hostname.is_empty() { "(server name unknown)" } else { s.hostname.as_str() };
+                ui.add(egui::Label::new(RichText::new(host).size(14.0).strong().color(TEXT)).wrap());
+                ui.horizontal_wrapped(|ui| {
+                    if !s.map.is_empty() {
+                        ui.label(faint("Map "));
+                        ui.label(RichText::new(&s.map).color(MONO));
+                        ui.add_space(8.0);
+                    }
+                    if !s.players.is_empty() {
+                        ui.label(faint(&s.players));
+                        ui.add_space(8.0);
+                    }
+                    if !s.tags.is_empty() {
+                        ui.label(faint(format!("tags: {}", s.tags)));
+                    }
+                });
+                let mut extra = String::new();
+                if live.lobby_known || !live.lobby_id.is_empty() {
+                    extra.push_str(&format!("Lobby {} · {} players", short_lobby(&live.lobby_id), live.players.len()));
+                    if live.lobby_pending > 0 {
+                        extra.push_str(&format!(" · {} pending", live.lobby_pending));
+                    }
+                }
+                if !extra.is_empty() {
+                    ui.label(faint(extra));
+                }
+            }
+            ui.add_space(6.0);
+
+            // ---- YOU -----------------------------------------------------------------------
+            section_heading(ui, "YOU");
+            let me = &live.me;
+            let sp = &live.speed;
+            egui::Grid::new("server_me")
+                .num_columns(4)
+                .spacing([14.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label(faint("Speed"));
+                    if sp.ready {
+                        ui.label(RichText::new(format!("{:.0} u/s", sp.speed2d)).size(18.0).strong().color(ACCENT));
+                    } else {
+                        ui.label(faint("waiting for getpos…"));
+                    }
+                    ui.label(faint("Vertical"));
+                    if sp.ready {
+                        ui.label(
+                            RichText::new(format!("{:+.0} u/s (3D {:.0})", sp.vz, sp.speed3d))
+                                .color(if sp.vz.abs() > 30.0 { WARN } else { TEXT_DIM }),
+                        );
+                    } else {
+                        ui.label(faint("—"));
+                    }
+                    ui.end_row();
+
+                    ui.label(faint("Class"));
+                    let cls_txt = match &me.class_guess {
+                        Some(c) => format!(
+                            "{}  (inferred from {})",
+                            capitalize(c),
+                            crate::match_info::weapon_label(&me.class_weapon)
+                        ),
+                        None => "unknown yet - get a kill with a class weapon".to_string(),
+                    };
+                    ui.label(RichText::new(cls_txt).color(if me.class_guess.is_some() { TEXT } else { TEXT_DIM }));
+                    ui.label(faint("K / D / streak"));
+                    ui.label(
+                        RichText::new(format!(
+                            "{} / {} / {} (best {})",
+                            me.kills, me.deaths, me.streak, me.best_streak
+                        ))
+                        .color(TEXT),
+                    );
+                    ui.end_row();
+
+                    ui.label(faint("Position"));
+                    if let Some(p) = sp.pos {
+                        ui.label(theme::mono(format!("{:.0}  {:.0}  {:.0}", p[0], p[1], p[2])));
+                    } else {
+                        ui.label(faint("—"));
+                    }
+                    ui.label(faint("Yaw / pitch"));
+                    if let Some(a) = sp.angles {
+                        ui.label(theme::mono(format!("{:.0}° / {:.0}°", a[1], a[0])));
+                    } else {
+                        ui.label(faint("—"));
+                    }
+                    ui.end_row();
+                });
+            ui.add_space(3.0);
+            if !me.weapons.is_empty() {
+                ui.add(egui::Label::new(faint(format!("Weapons used this session: {}", me.weapons.join(", ")))).wrap());
+            }
+            if !me.dominating.is_empty() {
+                ui.add(egui::Label::new(RichText::new(format!("Dominating: {}", me.dominating.join(", "))).color(ACCENT)).wrap());
+            }
+            if !me.dominated_by.is_empty() {
+                ui.add(egui::Label::new(RichText::new(format!("Dominated by: {}", me.dominated_by.join(", "))).color(ERR)).wrap());
+            }
+            if me.dominating.is_empty() && me.dominated_by.is_empty() && !live.players.is_empty() {
+                ui.add(egui::Label::new(faint(
+                    "No dominations for you yet - tracked from the killfeed with TF2's own rule: 4 unanswered kills on the same victim; killing your dominator is revenge and clears it.",
+                )).wrap());
+            }
+            ui.add_space(6.0);
+
+            // ---- players --------------------------------------------------------------------
+            section_heading(ui, &format!("PLAYERS ({})", live.players.len()));
+            if live.players.is_empty() {
+                ui.label(faint("No players yet (waiting for the next status poll)."));
+            } else {
+                let mut teams: Vec<String> = Vec::new();
+                for p in &live.players {
+                    let t = if p.team.is_empty() { "Unassigned".to_string() } else { p.team.clone() };
+                    if !teams.contains(&t) {
+                        teams.push(t);
+                    }
+                }
+                teams.sort();
+                for team in teams {
+                    let members: Vec<&crate::match_info::PlayerView> = live
+                        .players
+                        .iter()
+                        .filter(|p| {
+                            let t = if p.team.is_empty() { "Unassigned".to_string() } else { p.team.clone() };
+                            t == team
+                        })
+                        .collect();
+                    let team_col = if team == "Invaders" {
+                        BLUE
+                    } else if team == "Defenders" {
+                        TEAM_RED
+                    } else {
+                        TEXT_DIM
+                    };
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(format!("{}  ({})", team, members.len())).size(12.0).strong().color(team_col));
+                    egui::Grid::new(format!("players_{team}"))
+                        .num_columns(6)
+                        .spacing([10.0, 2.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for h in ["Name", "Class", "K", "D", "Ping", "Time"] {
+                                ui.label(faint(h));
+                            }
+                            ui.end_row();
+                            for p in members {
+                                let name_col = if p.is_me { ACCENT } else { TEXT };
+                                let mut name = p.name.clone();
+                                if p.is_me {
+                                    name.push_str("  (you)");
+                                }
+                                let name_resp = ui.label(RichText::new(name).color(name_col));
+                                if !p.dominates.is_empty() || !p.dominated_by.is_empty() {
+                                    let mut tip = String::new();
+                                    if !p.dominates.is_empty() {
+                                        tip.push_str(&format!("Dominating: {}", p.dominates.join(", ")));
+                                    }
+                                    if !p.dominated_by.is_empty() {
+                                        if !tip.is_empty() {
+                                            tip.push('\n');
+                                        }
+                                        tip.push_str(&format!("Dominated by: {}", p.dominated_by.join(", ")));
+                                    }
+                                    name_resp.on_hover_text(tip);
+                                }
+                                ui.label(faint(if p.class_guess.is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    capitalize(&p.class_guess)
+                                }));
+                                ui.label(RichText::new(p.kills.to_string()).color(TEXT));
+                                ui.label(RichText::new(p.deaths.to_string()).color(TEXT));
+                                ui.label(theme::mono(if p.ping.is_empty() { "—".into() } else { p.ping.clone() }));
+                                ui.label(theme::mono(if p.connected.is_empty() { "—".into() } else { p.connected.clone() }));
+                                ui.end_row();
+                            }
+                        });
+                }
+                ui.add(egui::Label::new(faint(
+                    "Class is inferred from the last weapon a player got a kill with; K/D and dominations are tracked from the console killfeed (TF2 logs every kill). Teams come from the matchmaking lobby.",
+                )).wrap());
+            }
+            ui.add_space(6.0);
+
+            // ---- killfeed -------------------------------------------------------------------
+            section_heading(ui, "KILLFEED");
+            if live.kills.is_empty() {
+                ui.label(faint("No kills seen yet."));
+            } else {
+                for k in live.kills.iter().rev().take(14) {
+                    let ago = k.at.elapsed().as_secs();
+                    let col = if k.own_kill {
+                        OK
+                    } else if k.own_death {
+                        ERR
+                    } else {
+                        TEXT_DIM
+                    };
+                    let line = format!(
+                        "{:>3}s  {}  →  {}   [{}]{}",
+                        ago,
+                        k.killer,
+                        k.victim,
+                        k.weapon,
+                        if k.crit { "  CRIT" } else { "" }
+                    );
+                    ui.add(egui::Label::new(RichText::new(line).size(12.0).color(col)).wrap());
+                }
+            }
+            ui.add_space(6.0);
+
+            // ---- events ---------------------------------------------------------------------
+            section_heading(ui, "EVENTS + DOMINATIONS");
+            if live.events.is_empty() {
+                ui.label(faint("No events yet (objective captures, auto-balance and dominations appear here)."));
+            } else {
+                for e in live.events.iter().rev().take(14) {
+                    let col = if e.starts_with("DOMINATION") || e.starts_with("REVENGE") {
+                        ACCENT
+                    } else if e.contains("dominating you") || e.contains("got revenge on you") {
+                        WARN
+                    } else {
+                        TEXT_DIM
+                    };
+                    ui.add(egui::Label::new(RichText::new(e).size(12.0).color(col)).wrap());
+                }
+            }
         });
     }
 
@@ -1141,6 +1394,24 @@ fn status_dot(ui: &mut egui::Ui, ok: bool, name: &str, status: &str) {
 
 fn lang_color(channel: &str) -> Color32 {
     theme::channel_color(channel)
+}
+
+/// "scout" -> "Scout"
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase(),
+        None => String::new(),
+    }
+}
+
+/// Shortens a hex lobby id for display (last 8 chars).
+fn short_lobby(id: &str) -> String {
+    if id.len() > 8 {
+        format!("…{}", &id[id.len() - 8..])
+    } else {
+        id.to_string()
+    }
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {
