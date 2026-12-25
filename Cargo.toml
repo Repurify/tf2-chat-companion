@@ -1,6 +1,6 @@
 [package]
 name = "tf2-chat-companion"
-version = "1.23.0"
+version = "1.24.0"
 edition = "2021"
 description = "TF2 Chat Companion - real-time chat translation, party relay, slash commands, sticky modes, Morse and shared-key encryption for a running Team Fortress 2 client"
 
@@ -9,6 +9,7 @@ eframe = { version = "0.31.1", default-features = false, features = ["default_fo
 egui = "0.31.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tf-demo-parser = "0.7.2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
 whatlang = "0.16"

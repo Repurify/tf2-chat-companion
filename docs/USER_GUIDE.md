@@ -45,6 +45,7 @@ net_start
   RCON automatically (session-only client cvar).
 - The app never edits `autoexec.cfg` or Steam launch options.
 - TF2's client RCON allows several simultaneous connections — other RCON tools (Demo Analyzer, etc.) can run alongside. Run only **one copy of the translator** at a time, otherwise both copies translate and send the same lines.
+- Optional **Killfeed tab** — needs TF2's Demo Support auto-recording: `ds_enable 2` (TF2's default, records every match as `tf\demos\highlight_<date>_<time>.dem`) or `ds_enable 1`; a manual `record mydemo` file in `tf\` also works. The app follows the newest demo automatically — nothing else to configure.
 
 ## 3. Settings → RCON
 
@@ -60,6 +61,7 @@ Sidebar → **Settings**, first section *Team Fortress 2 · Client RCON*:
   (*Auto-detect*), **console.log** — `<TF2>\tf\console.log` (*Default*).
 - **Keep console logging + party-chat log enabled for this session** — sends
   `con_logfile console.log` and `tf_mm_partyclient_debug 1` over RCON on connect / map loads.
+- **LIVE KILLFEED** — *Show the Killfeed tab* (off by default). The tab appears in the sidebar the moment you tick it and disappears when unticked; **Apply** saves the choice for the next start. Needs Demo Support auto-recording (`ds_enable 1` or `2`, see §2) or a manual demo file, plus console logging.
 
 Press **Apply** (top-right, appears when something changed) to save. The top bar shows
 `Log monitoring · TF2 running · RCON connected` and the active provider.
@@ -213,11 +215,17 @@ also cleared automatically on every restart (starts empty when the app launches)
     touching TF2 chat.
   - Top: queue strip when messages are waiting (progress, Pause/Resume, Clear).
   - A status line under the input shows the last engine notice (e.g. "Sent привет to public").
+- **Killfeed** (off by default — enable in *Settings → LIVE KILLFEED → Show the Killfeed tab*) — live kill feed in in-game order, **Killer + Assister [weapon] → Victim**, with class labels, team colours and badges:
+  - **LIVE** rows — instant from `console.log`: killer, class guess from the killing weapon, weapon, CRIT/HEADSHOT badge, victim. Provisional `DOMINATION` / `REVENGE` badges use the 4-unanswered-kills rule (a victim killing you resets your progress; assists learned from the demo count toward later predictions).
+  - **Demo rows** — after TF2 flushes its demo write buffer (about 6–30 s later): `ASSIST` name, exact `DOMINATION` / `ASSIST DOM` / `REVENGE` / `ASSIST REV` / `FEIGN` / `AUS` flags, `CRIT` / `MINI-CRIT`, `HEADSHOT` / `BACKSTAB` / `DECAP`, classes and team colours.
+  - Kills before the round goes active (`teamplay_round_start` → `teamplay_round_active`) are skipped and never logged. Header shows map, demo file, kills, assists, dom/revenge, pre-round skipped and how long ago the demo flushed.
+  - Needs Demo Support auto-recording (`ds_enable 2`, TF2's default) or a manual `record` demo in `tf\`; without a demo only the instant console rows appear. No DLL injection, no memory reads.
 - **Commands** — the command reference: language commands (every valid code), `/detect`, `/morse`, `/decode`, `/encrypt`, `/decrypt`, `/languages`, `/help`, the `-team` / `-party` / `-public` suffixes and where to type them.
 - **Encryption** — shared key, fingerprint, relay toggle, usage notes.
-- **Settings** — RCON / TF2 folder, Translation (provider + key, target language, incoming
-  channels, relay destination, Morse options), Commands (chat commands, min gap),
-  About & updates (version, *Check for updates* / *Update & restart*, debug log, data folder).
+- **Settings** — RCON / TF2 folder, LIVE KILLFEED (Killfeed tab toggle), Translation (provider + key,
+  target language, incoming channels, relay destination, Morse options), Trash talk, Death say,
+  Commands (chat commands, min gap), About & updates (version, *Check for updates* / *Update &
+  restart*, debug log, data folder).
 
 ## 9. Updates
 

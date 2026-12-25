@@ -1,6 +1,6 @@
 //! Minimal egui desktop UI for the TF2 Universal Chat Translator.
 //!
-//! Four pages: Translator (live feed + compose), Commands, Encryption, Settings.
+//! Pages: Translator, Killfeed (optional), Commands, Encryption, Settings.
 
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
@@ -24,17 +24,20 @@ use crate::updater;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Translator,
+    Killfeed,
     Commands,
     Encryption,
     Settings,
 }
 
 impl Page {
-    const ALL: [Page; 4] = [Page::Translator, Page::Commands, Page::Encryption, Page::Settings];
+    const ALL: [Page; 5] =
+        [Page::Translator, Page::Killfeed, Page::Commands, Page::Encryption, Page::Settings];
 
     fn label(self) -> &'static str {
         match self {
             Page::Translator => "Translator",
+            Page::Killfeed => "Killfeed",
             Page::Commands => "Commands",
             Page::Encryption => "Encryption",
             Page::Settings => "Settings",
@@ -380,6 +383,9 @@ impl App {
         let panel_fill = PANEL;
         let page_fill = BG;
         let bar_fill = Color32::from_rgb(0x14, 0x16, 0x1A);
+        if self.page == Page::Killfeed && !self.draft.killfeed_tab {
+            self.page = Page::Translator;
+        }
         let shared = match self.engine.shared.lock() {
             Ok(s) => s.clone(),
             Err(_) => SharedState::default(),
@@ -429,6 +435,9 @@ impl App {
             .frame(Frame::new().fill(panel_fill).inner_margin(egui::Margin::symmetric(8, 10)))
             .show(ctx, |ui| {
                 for page in Page::ALL {
+                    if page == Page::Killfeed && !self.draft.killfeed_tab {
+                        continue;
+                    }
                     let selected = self.page == page;
                     let text = RichText::new(page.label()).size(13.0).color(if selected { TEXT } else { TEXT_DIM });
                     let fill = if selected { Color32::from_rgb(0x23, 0x27, 0x2E) } else { Color32::TRANSPARENT };
@@ -495,6 +504,7 @@ impl App {
             .frame(Frame::new().fill(page_fill).inner_margin(egui::Margin::symmetric(14, 10)))
             .show(ctx, |ui| match self.page {
                 Page::Translator => self.page_translator(ui, &shared),
+                Page::Killfeed => self.page_killfeed(ui, &shared),
                 Page::Commands => self.page_commands(ui),
                 Page::Encryption => self.page_encryption(ui),
                 Page::Settings => self.page_settings(ui, &shared),
@@ -694,6 +704,203 @@ impl App {
             let text = msg.lines().take(2).collect::<Vec<_>>().join(" ");
             ui.add(egui::Label::new(RichText::new(truncate(&text, 150)).size(12.0).color(if err { ERR } else { TEXT_DIM })).wrap());
         }
+    }
+
+    // =========================================================================================
+    // Killfeed (live demo)
+    // =========================================================================================
+
+    fn page_killfeed(&mut self, ui: &mut egui::Ui, shared: &SharedState) {
+        use crate::livefeed::{
+            class_name, clock, crit_badges, flag_badges, pending_console_kills, FeedStatus,
+        };
+        let feed = &shared.live_feed;
+        let console = &shared.console_kills;
+        let pending = pending_console_kills(&feed.kills, console);
+
+        for k in &feed.kills {
+            crate::theme::ensure_fonts(ui.ctx(), &k.killer);
+            crate::theme::ensure_fonts(ui.ctx(), &k.victim);
+            if let Some(a) = &k.assister {
+                crate::theme::ensure_fonts(ui.ctx(), a);
+            }
+        }
+        for c in console.iter().take(pending) {
+            crate::theme::ensure_fonts(ui.ctx(), &c.killer);
+            crate::theme::ensure_fonts(ui.ctx(), &c.victim);
+        }
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("LIVE KILLFEED").size(11.0).strong().color(TEXT_DIM));
+            let (col, txt) = match feed.status {
+                FeedStatus::Live => (OK, "LIVE"),
+                FeedStatus::Finished => (TEXT_DIM, "RECORDING FINISHED"),
+                FeedStatus::Waiting => (WARN, "WAITING FOR DEMO"),
+                FeedStatus::Error => (ERR, "ERROR"),
+            };
+            theme::dot(ui, col, 4.0);
+            ui.label(RichText::new(txt).size(11.5).strong().color(col));
+            if !feed.demo_name.is_empty() {
+                ui.label(faint(format!("· {}", truncate(&feed.demo_name, 46))));
+            }
+            if !feed.map.is_empty() {
+                ui.label(faint(format!("· {}", feed.map)));
+            }
+        });
+        if feed.status != FeedStatus::Waiting && feed.status != FeedStatus::Error {
+            let age = feed
+                .updated_at
+                .map(|t| format!("{:.1}s ago", t.elapsed().as_secs_f32()))
+                .unwrap_or_else(|| "—".into());
+            let live_note = if pending > 0 {
+                format!(" · +{} live above demo (assists/flags show after the demo flush)", pending)
+            } else {
+                String::new()
+            };
+            ui.label(faint(format!(
+                "{} kills · {} assists · {} dom/revenge{} · demo flushed {} · parsed {} KB in {} ms{}",
+                feed.total_kills,
+                feed.assists,
+                feed.dom_events,
+                if feed.preround_skipped > 0 {
+                    format!(" · {} pre-round skipped", feed.preround_skipped)
+                } else {
+                    String::new()
+                },
+                age,
+                feed.bytes / 1024,
+                feed.parse_ms,
+                live_note
+            )));
+        }
+        if !feed.error.is_empty() {
+            ui.add(egui::Label::new(RichText::new(truncate(&feed.error, 160)).size(11.5).color(WARN)).wrap());
+        }
+        ui.add_space(4.0);
+
+        let nothing = feed.kills.is_empty() && pending == 0;
+        if nothing {
+            ui.add_space(24.0);
+            if feed.status == FeedStatus::Waiting {
+                ui.add(egui::Label::new(faint(
+                    "No demo recording found yet. Start a TF2 match with Demo Support recording on (TF2 writes highlight_*.dem into tf\\demos). Console-log kills still show up here instantly while a demo starts recording.",
+                )).wrap());
+            } else {
+                ui.add(egui::Label::new(faint("Recording found — waiting for the first kill…")).wrap());
+            }
+            if !feed.dir.is_empty() {
+                ui.add_space(4.0);
+                ui.label(faint(format!("Watching: {}", feed.dir)));
+            }
+            return;
+        }
+        if feed.status == FeedStatus::Waiting && pending > 0 {
+            ui.label(faint(format!(
+                "Instant console killfeed · {} live rows · demo recording not found yet",
+                pending
+            )));
+        }
+
+        ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            let width = ui.available_width();
+            ui.set_max_width(width);
+            // Live rows seen in console.log ahead of the demo buffer flush (instant).
+            for (i, c) in console.iter().take(pending).enumerate() {
+                let fill = if i % 2 == 0 {
+                    Color32::from_rgb(0x13, 0x1A, 0x15)
+                } else {
+                    Color32::from_rgb(0x16, 0x1E, 0x18)
+                };
+                Frame::new()
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .corner_radius(3)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("[{}]", c.at))
+                                    .size(11.0)
+                                    .color(TEXT_FAINT)
+                                    .monospace(),
+                            );
+                            badge(ui, "LIVE", OK);
+                            ui.label(RichText::new(&c.killer).size(13.0).strong().color(TEXT));
+                            if !c.killer_class.is_empty() {
+                                ui.label(RichText::new(c.killer_class).size(10.5).color(TEXT_FAINT));
+                            }
+                            if c.crit {
+                                badge(ui, "CRIT", WARN);
+                            }
+                            if c.headshot {
+                                badge(ui, "HEADSHOT", Color32::from_rgb(0xF0, 0x8A, 0x4B));
+                            }
+                            ui.label(RichText::new(format!("[{}]", c.weapon)).size(11.5).color(TEXT_DIM));
+                            ui.label(faint("->"));
+                            ui.label(RichText::new(&c.victim).size(13.0).strong().color(TEXT));
+                            if c.teamkill {
+                                ui.label(faint("teamkill"));
+                            }
+                            if c.est_flags & crate::livefeed::FLAG_DOMINATION != 0 {
+                                badge(ui, "DOMINATION", ACCENT).on_hover_text(
+                                    "Live estimate: 4 unanswered kills by this player on the victim (killfeed rule, exact game flags arrive with the demo rows).",
+                                );
+                            }
+                            if c.est_flags & crate::livefeed::FLAG_REVENGE != 0 {
+                                badge(ui, "REVENGE", OK).on_hover_text(
+                                    "Live estimate: killed their dominator (killfeed rule, exact game flags arrive with the demo rows).",
+                                );
+                            }
+                        });
+                    });
+            }
+            for (i, k) in feed.kills.iter().enumerate() {
+                let fill = if i % 2 == 0 { Color32::TRANSPARENT } else { Color32::from_rgb(0x15, 0x17, 0x1C) };
+                Frame::new()
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .corner_radius(3)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("[{}]", clock(k.secs)))
+                                    .size(11.0)
+                                    .color(TEXT_FAINT)
+                                    .monospace(),
+                            );
+                            let kcol = if k.killer == "World" { TEXT_DIM } else { team_color(k.killer_team) };
+                            ui.label(RichText::new(&k.killer).size(13.0).strong().color(kcol));
+                            let kc = class_name(k.killer_class);
+                            if !kc.is_empty() {
+                                ui.label(RichText::new(kc).size(10.5).color(TEXT_FAINT));
+                            }
+                            // In-game killfeed order: Killer + Assister [weapon] Victim.
+                            if let Some(a) = &k.assister {
+                                ui.label(RichText::new("+").size(13.0).strong().color(ACCENT));
+                                let at = if k.assister_team == 0 { k.killer_team } else { k.assister_team };
+                                ui.label(RichText::new(a).size(12.5).strong().color(team_color(at)));
+                            }
+                            for b in crit_badges(k.crit, k.custom) {
+                                badge(ui, b, crit_color(b));
+                            }
+                            ui.label(RichText::new(format!("[{}]", k.weapon)).size(11.5).color(TEXT_DIM));
+                            ui.label(faint("->"));
+                            ui.label(RichText::new(&k.victim).size(13.0).strong().color(team_color(k.victim_team)));
+                            let vc = class_name(k.victim_class);
+                            if !vc.is_empty() {
+                                ui.label(RichText::new(vc).size(10.5).color(TEXT_FAINT));
+                            }
+                            for b in flag_badges(k.flags) {
+                                badge(ui, b, flag_color(b));
+                            }
+                            if k.silent {
+                                ui.label(faint("silent"));
+                            }
+                        });
+                    });
+            }
+        });
     }
 
     // =========================================================================================
@@ -918,6 +1125,14 @@ impl App {
 
             ui.add_space(8.0);
             ui.separator();
+            // ---------- Killfeed tab ----------
+            section_heading(ui, "LIVE KILLFEED");
+            ui.checkbox(&mut self.draft.killfeed_tab, "Show the Killfeed tab");
+            ui.add(egui::Label::new(faint("The tab shows up in the left menu as soon as you tick this box (press Apply to keep it after a restart).")).wrap());
+            ui.add(egui::Label::new(faint("Needs TF2 Demo Support auto-recording into tf\\demos (ds_enable 1 or 2, the default 2 = all matches; writes highlight_*.dem) — a manual record file in tf\\ also works — plus console logging monitored above. Kills are instant from console.log; assists, domination/revenge flags, classes and scores arrive when TF2 flushes the demo buffer (about 6-30 s behind). Without a demo recording only the instant console killfeed rows show.")).wrap());
+
+            ui.add_space(8.0);
+            ui.separator();
             // ---------- Translation ----------
             section_heading(ui, "TRANSLATION");
             label_row(ui, "Provider", |ui| {
@@ -1090,6 +1305,52 @@ impl App {
 // ---------------------------------------------------------------------------------------------
 // Small shared widgets
 // ---------------------------------------------------------------------------------------------
+
+/// Small colored pill used by the killfeed page for crit / flag badges.
+fn badge(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
+    let bg = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 36);
+    let edge = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 130);
+    Frame::new()
+        .fill(bg)
+        .stroke(Stroke::new(1.0, edge))
+        .corner_radius(3)
+        .inner_margin(egui::Margin::symmetric(4, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(10.0).strong().color(color));
+        })
+        .response
+}
+
+fn team_color(team: u8) -> Color32 {
+    match team {
+        2 => TEAM_RED,
+        3 => TEAM_BLUE,
+        _ => TEXT,
+    }
+}
+
+fn flag_color(b: &str) -> Color32 {
+    match b {
+        "DOMINATION" | "ASSIST DOM" => ACCENT,
+        "REVENGE" | "ASSIST REV" => OK,
+        "FIRST BLOOD" => WARN,
+        "FEIGN" => TEXT_FAINT,
+        "AUS" => Color32::from_rgb(0xE8, 0xC8, 0x4A),
+        "PURG" => BLUE,
+        _ => TEXT_DIM,
+    }
+}
+
+fn crit_color(b: &str) -> Color32 {
+    match b {
+        "HEADSHOT" => Color32::from_rgb(0xF0, 0x8A, 0x4B),
+        "BACKSTAB" => Color32::from_rgb(0xB0, 0x86, 0xE0),
+        "DECAP" => ACCENT,
+        "CRIT" => WARN,
+        "MINI-CRIT" => Color32::from_rgb(0xC8, 0xB4, 0x7A),
+        _ => TEXT_DIM,
+    }
+}
 
 const LABEL_W: f32 = 110.0;
 

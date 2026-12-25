@@ -212,6 +212,9 @@ pub struct AppConfig {
     /// launch options and cfg files are never touched.
     #[serde(default = "default_true")]
     pub ensure_console_logging: bool,
+    /// Show the Killfeed tab (live console killfeed + demo-derived assists/flags).
+    #[serde(default)]
+    pub killfeed_tab: bool,
     #[serde(default = "default_dedupe")]
     pub dedupe_window_ms: u64,
     #[serde(default = "default_echo_window")]
@@ -273,6 +276,7 @@ impl Default for AppConfig {
             queue_expiry_s: default_queue_expiry(),
             own_name: String::new(),
             ensure_console_logging: true,
+            killfeed_tab: false,
             dedupe_window_ms: default_dedupe(),
             echo_suppress_window_ms: default_echo_window(),
             history_max: default_history_max(),

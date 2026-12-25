@@ -69,6 +69,11 @@ Built with Rust + egui/eframe. Single executable, no installer, no injected DLL,
 
 8. **Reliability** — incremental `console.log` tailing with rotation/truncation detection, persistent last-processed position (no replay of old lines), duplicate suppression, translation cache, provider fallback chain, message/translation/send queues, grouped delivery with pause/resume/discard/retry, configurable rate limiting tuned to TF2's real chat throttle (party chat has no throttle — party sends and command confirmations go out immediately, while the min-gap + burst limiter only pace public/team chat), disconnect handling (stops mid-group, resumes without duplicates), full history of complete messages and all segments.
 
+9. **Live Killfeed tab (optional, demo-powered — off by default)** — tick *Settings → LIVE KILLFEED → Show the Killfeed tab* to add the page to the side menu (it appears as soon as you tick it; press Apply to keep it across restarts). It shows every TF2 kill in in-game killfeed order, **Killer + Assister [weapon] → Victim**, with class labels, team colours and badges. Two data sources are merged:
+   - **LIVE rows (instant)** — parsed from the `console.log` kill line (`Killer killed Victim with weapon. (crit)`), shown with a green `LIVE` badge as soon as the kill happens, including CRIT/HEADSHOT badges and a class guess from the weapon. Provisional `DOMINATION` / `REVENGE` estimates are added by the killfeed rule (4 unanswered kills on the same victim = domination; killing your dominator resets the counter and shows revenge; assister progress resets when they are killed too).
+   - **Demo rows (full data, ~6–30 s later)** — read from TF2's own client demo recording (the newest `tf/demos/highlight_*.dem` from Demo Support auto-recording, or a manual `record` file in `tf/`). When TF2 flushes its demo write buffer, each kill is replaced by the complete row: assister name, true `death_flags` (`DOMINATION`, `ASSIST DOM`, `REVENGE`, `ASSIST REV`, `FEIGN`, `AUS`, plus `CRIT` / `MINI-CRIT`, `HEADSHOT` / `BACKSTAB` / `DECAP`), classes and team colours. Assists and exact flags learned from the demo also feed the live domination predictor, so once a victim has 2 known assists + 2 live kills the second kill shows `DOMINATION` immediately. Kills that happen before a round is active (`teamplay_round_start` → `teamplay_round_active`) are skipped and never logged; post-round kills are kept. The page shows map, demo file, kill/assist/domination totals, pre-round skipped count and how long ago TF2 last flushed the demo.
+   - Needs Demo Support auto-recording (`ds_enable 1` or `2`; `2` = all matches is TF2's default and writes `highlight_*.dem` into `tf\demos`) — or one manual `record` file — plus the monitored `console.log`. No DLL injection, no memory reads, no game-file edits. Without a demo recording only the instant console killfeed rows are shown.
+
 ## Screenshots
 
 ![TF2 Chat Companion app window — Translator feed, Commands, Encryption and Settings pages](docs/screenshot.png)
@@ -147,14 +152,17 @@ target/release/tf2ct.exe e2e      # 42-check end-to-end suite (mock RCON, temp l
 target/release/tf2ct.exe replay "C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2\tf\console.log"
 ```
 
-Dependencies: `eframe`/`egui` 0.31 (UI), `serde`/`serde_json`, `chrono`, `ureq` (HTTP, rustls), `whatlang` (offline language detection), `unicode-segmentation`, `png` (embedded window icon), `windows-sys` (DPAPI), `chacha20poly1305` + `sha2` + `base64` + `getrandom` (shared-key chat encryption).
+Dependencies: `eframe`/`egui` 0.31 (UI), `serde`/`serde_json`, `chrono`, `ureq` (HTTP, rustls), `whatlang` (offline language detection), `unicode-segmentation`, `png` (embedded window icon), `windows-sys` (DPAPI), `chacha20poly1305` + `sha2` + `base64` + `getrandom` (shared-key chat encryption), `tf-demo-parser` (client demo killfeed parsing).
 
 ## Project layout
 
 ```
 src/
   main.rs / lib.rs        entry points
-  app.rs                  minimal egui UI: Translator, Commands, Encryption, Settings
+  app.rs                  minimal egui UI: Translator, Killfeed (optional), Commands, Encryption, Settings
+  livefeed.rs             live demo killfeed: newest highlight_*.dem watcher, player_death / round
+                          event parsing, console-kill merge, live domination predictions
+  domination.rs           killfeed + assist domination/revenge tracker (TF2 CalcDominationAndRevenge rule)
   engine.rs               state machine: pipeline, queues, rate limiter, echo suppression,
                           group delivery, SteamID→name resolution, logging upkeep
   config.rs               AppConfig, DPAPI secret storage, TF2 auto-detection
@@ -202,6 +210,7 @@ docs/
 - The Steam Community profile XML fallback for SteamID→name can be rate-limited (HTTP 429); the RCON `status` list is the primary source.
 - An `/encrypt` token fits one TF2 chat message (~56 bytes of plaintext); longer messages are split into several `ENC1.` tokens (one chat message each), each decryptable on its own.
 - Update checks call the GitHub releases API anonymously: they only find releases once the repository or its releases are public.
+- **Killfeed tab (optional):** kills from `console.log` are instant, but TF2 does not print assists, domination/revenge flags, classes or scores to the console — those come only from the client demo recording, which TF2 writes to disk in ~736 KB buffer flushes, so demo rows run about 6–30 s behind the kill. Live assists/revenge/domination flags therefore cannot be known before that flush; the live `DOMINATION`/`REVENGE` badges are killfeed-rule estimates (4 unanswered kills; assists learned from each flushed demo count toward later predictions). Pre-round kills are filtered once the demo flush carries the `teamplay_round_start` / `teamplay_round_active` events; instant `LIVE` rows may flash briefly before that. The tab needs Demo Support auto-recording (`ds_enable 2`, TF2's default) or a manual `record` demo plus a working console log.
 
 
 ## FAQ
@@ -223,6 +232,9 @@ TF2 must be running and loaded into a server for the RCON connection and console
 
 **Does TF2 Chat Companion work on community servers?**
 Yes for reading chat and sending public or team chat. Party chat (`say_party`) is only delivered by TF2 when you are in a party on Valve servers, so on community servers use relay-to-public or relay-to-team.
+
+**Does the Killfeed tab show live assists and dominations?**
+Yes, with one timing caveat. Kills appear instantly as `LIVE` rows from `console.log`, and the page predicts `DOMINATION` / `REVENGE` from the killfeed rule (4 unanswered kills). Assists, exact domination/revenge flags, crit types and classes come from TF2's own demo recording: tick *Settings → LIVE KILLFEED → Show the Killfeed tab* and leave Demo Support auto-recording on (`ds_enable 2`, TF2's default, writes `highlight_*.dem` to `tf\demos`). TF2 flushes its demo write buffer every ~736 KB, so the full rows land roughly 6–30 s behind the kill; assists learned from each flush are then counted in live domination predictions. Pre-round kills are skipped. No DLL injection or memory reading.
 
 **Is TF2 Chat Companion free?**
 Yes, it is free. Download the latest `TF2ChatCompanion.exe` from the [releases page](https://github.com/Repurify/tf2-chat-companion/releases/latest).

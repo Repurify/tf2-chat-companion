@@ -113,6 +113,13 @@ pub struct SharedState {
     pub active_translations: usize,
     /// Active sticky mode label, e.g. "+ru → public" (empty = none).
     pub sticky: String,
+    /// Live killfeed parsed from TF2's current demo recording (see `livefeed`).
+    pub live_feed: crate::livefeed::LiveFeed,
+    /// Instant console.log killfeed rows (newest first) shown while the demo buffer flushes.
+    pub console_kills: Vec<crate::livefeed::ConsoleKill>,
+    /// Demo kills flushed by the watcher whose assist/exact flags feed the live domination
+    /// tracker (drained by the engine each tick).
+    pub demo_dom_sync: Vec<crate::livefeed::DemoDomSync>,
 }
 
 /// Player-name comparison that ignores case and zero-width/bidi decorations. Some TF2 names
@@ -386,6 +393,11 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
     let _ = std::fs::write(config::history_path(), "");
     let history = HistoryStore::load(&config::history_path(), cfg.history_max.max(50));
     let next_id = history.entries().iter().map(|e| e.id).max().unwrap_or(0);
+    // Live killfeed: watch the TF directory (parent of console.log) and tail the newest demo.
+    let live_dir = Arc::new(Mutex::new(
+        cfg.console_log_path().parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+    ));
+    crate::livefeed::spawn_watcher(live_dir.clone(), shared.clone());
     let engine = Engine {
         cfg: cfg.clone(),
         shared: shared.clone(),
@@ -415,6 +427,7 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         interrupted: false,
         monitor_stop: None,
         monitor_status: MonitorStatus { path: cfg.console_log_path().to_string_lossy().to_string(), ..Default::default() },
+        live_dir,
         last_log_activity: Instant::now(),
         last_log_cvar_at: Instant::now() - Duration::from_secs(60),
         names: load_names(),
@@ -444,6 +457,7 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         last_compact: Instant::now(),
         sticky: None,
         dom: DomTracker::default(),
+        all_dom: DomTracker::default(),
         dom_talk_seq: 0,
         revenge_seq: 0,
     };
@@ -709,6 +723,8 @@ struct Engine {
     interrupted: bool,
     monitor_stop: Option<Arc<AtomicBool>>,
     monitor_status: MonitorStatus,
+    /// TF directory watched by the live-demo killfeed watcher (parent of console.log).
+    live_dir: Arc<Mutex<PathBuf>>,
     /// Last time console.log grew (or a line arrived), used to detect a dead log target.
     last_log_activity: Instant,
     /// Last time `con_logfile` was sent over RCON.
@@ -752,6 +768,8 @@ struct Engine {
     sticky: Option<commands::StickySpec>,
     /// Killfeed-reconstructed domination/revenge tracker for the local player.
     dom: DomTracker,
+    /// All-player killfeed domination tracker (provisional LIVE badges until the demo lands).
+    all_dom: DomTracker,
     /// Rotation counters for the domination / revenge trash-talk pools.
     dom_talk_seq: u64,
     revenge_seq: u64,
@@ -939,6 +957,9 @@ impl Engine {
         let old = self.cfg.clone();
         let old_path = old.console_log_path();
         self.cfg = new_cfg;
+        if let Ok(mut d) = self.live_dir.lock() {
+            *d = self.cfg.console_log_path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        }
         if old.console_log_path() != old_path && self.monitor_stop.is_some() {
             self.start_monitor();
         }
@@ -1462,6 +1483,28 @@ impl Engine {
     }
 
     fn tick(&mut self) {
+        // Demo-flushed kills feed assists + exact flags into the all-player domination tracker
+        // (the console killfeed has no assister field, so assists arrive with the demo flush).
+        let dom_sync: Vec<crate::livefeed::DemoDomSync> = match self.shared.lock() {
+            Ok(mut s) => std::mem::take(&mut s.demo_dom_sync),
+            Err(p) => std::mem::take(&mut p.into_inner().demo_dom_sync),
+        };
+        for d in dom_sync {
+            if d.flags & crate::livefeed::FLAG_FEIGN_DEATH != 0 {
+                continue;
+            }
+            let k = d.killer.trim();
+            let v = d.victim.trim();
+            if k.is_empty() || v.is_empty() || k.eq_ignore_ascii_case(v) || k.eq_ignore_ascii_case("World") {
+                continue;
+            }
+            if let Some(a) = d.assister.as_deref().map(str::trim).filter(|a| {
+                !a.is_empty() && !a.eq_ignore_ascii_case(v) && !a.eq_ignore_ascii_case(k)
+            }) {
+                self.all_dom.on_assist(a, v);
+            }
+            self.all_dom.apply_exact_flags(k, v, d.assister.as_deref(), d.flags);
+        }
         let now = Instant::now();
         if now.duration_since(self.last_tf2_check) >= Duration::from_secs(2) {
             self.tf2_running = monitor::tf2_running();
@@ -1581,6 +1624,10 @@ impl Engine {
             self.apply_console_logging("map load");
             // New map = fresh match state: drop tracked domination relations.
             self.dom.reset();
+            self.all_dom.reset();
+            if let Ok(mut s) = self.shared.lock() {
+                s.console_kills.clear();
+            }
         }
         // Changing teams clears nemesis relations in TF2 (RemoveNemesisRelationships); we
         // only track the local player's pairs, so a team switch / our own auto-balance
@@ -1593,6 +1640,7 @@ impl Engine {
                 )
         {
             self.dom.reset();
+            self.all_dom.reset();
         }
         // TF2's client `status` player list is printed to console.log; the RCON reply body for
         // `status` is empty on current builds. Learn player names / our own SteamID from these
@@ -2874,9 +2922,6 @@ impl Engine {
     /// Killfeed handler: own kills -> trash talk (when enabled); own deaths -> death excuses
     /// (when enabled). Both are read from the same console.log killfeed lines.
     fn on_killfeed(&mut self, line: &str) {
-        if self.own_name.trim().is_empty() {
-            return;
-        }
         let Some(k) = crate::trashtalk::parse_kill(line) else {
             return;
         };
@@ -2888,6 +2933,45 @@ impl Engine {
             .trim()
             .to_string();
         if victim_clean.is_empty() {
+            return;
+        }
+        // Instant console.log row for the Killfeed page. The demo has the extra fields (assist,
+        // death flags) but TF2 flushes its demo write buffer only every ~736 KB, so the page
+        // uses these rows for the live tail and swaps them for the demo rows when it catches up.
+        let est_flags = if !teamkill
+            && !k.weapon.eq_ignore_ascii_case("world")
+            && !k.killer.eq_ignore_ascii_case("world")
+        {
+            let kn = crate::livefeed::clean_name(&k.killer);
+            let vn = crate::livefeed::clean_name(&victim_clean);
+            let ev = self.all_dom.on_kill(&kn, &vn);
+            let mut f = 0u16;
+            if self.all_dom.is_dominating(&kn, &vn) {
+                f |= crate::livefeed::FLAG_DOMINATION;
+            }
+            if matches!(ev, Some(DomEvent::Revenge { .. })) {
+                f |= crate::livefeed::FLAG_REVENGE;
+            }
+            f
+        } else {
+            0
+        };
+        let ck = crate::livefeed::ConsoleKill {
+            at: chrono::Local::now().format("%H:%M:%S").to_string(),
+            killer: crate::livefeed::clean_name(&k.killer),
+            killer_class: crate::trashtalk::weapon_class(&k.weapon).unwrap_or(""),
+            victim: crate::livefeed::clean_name(&victim_clean),
+            weapon: crate::livefeed::pretty_weapon(&k.weapon),
+            crit: k.crit,
+            headshot: k.headshot,
+            teamkill,
+            est_flags,
+        };
+        if let Ok(mut s) = self.shared.lock() {
+            s.console_kills.insert(0, ck);
+            s.console_kills.truncate(crate::livefeed::MAX_ROWS);
+        }
+        if self.own_name.trim().is_empty() {
             return;
         }
         let own_kill = !teamkill

@@ -17,6 +17,7 @@
 - Sticky modes: +ru, +morse, +encrypt, +advance, +oldeng ... off with the matching -command
 - Morse code encoder/decoder; incoming Morse is decoded and relayed as [MORSE DECODED]
 - Shared-key chat encryption (ChaCha20-Poly1305, ENC1. tokens); long messages split into several tokens
+- Optional Live Killfeed tab (Settings -> LIVE KILLFEED -> Show the Killfeed tab, off by default; appears in the sidebar the moment it is ticked, Apply persists it): kills in in-game order as Killer + Assister [weapon] -> Victim with classes, team colours, CRIT/MINI-CRIT/HEADSHOT/BACKSTAB/DECAP and DOMINATION/ASSIST DOM/REVENGE/ASSIST REV/FEIGN/AUS flags. LIVE rows are instant from console.log (plus killfeed-rule DOMINATION/REVENGE estimates; assists learned from each demo flush count toward later predictions, being killed resets progress); demo rows with assists and exact death flags arrive when TF2 flushes its demo recording (about 6-30 s behind). Kills before the round is active (teamplay_round_start -> teamplay_round_active) are skipped. Needs TF2 Demo Support auto-recording (ds_enable 2, default) writing highlight_*.dem into tf\demos, or a manual record demo, plus console logging; no DLL injection or memory reads
 - Self-updater via GitHub releases; DPAPI-encrypted secrets; Arabic presentation-form shaping for TF2
 - Requirements: Windows 10/11, Team Fortress 2 launch options -usercon -condebug, client RCON in autoexec.cfg (ip 0.0.0.0, hostport 27015, rcon_password, net_start)
 

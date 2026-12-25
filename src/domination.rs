@@ -38,6 +38,79 @@ pub struct DomTracker {
 }
 
 impl DomTracker {
+    /// True when `dominator` is currently dominating `victim` (used for the live killfeed's
+    /// provisional DOMINATION badge; the demo's death_flags are the authoritative source).
+    pub fn is_dominating(&self, dominator: &str, victim: &str) -> bool {
+        self.dominated.contains(&(dominator.trim().to_string(), victim.trim().to_string()))
+    }
+
+    /// One assist on `victim`. TF2 counts assists exactly like kills in `TrackKillStats`
+    /// (`CTFGameStats::Event_AssistKill` calls `TrackKillStats(pAssister, pVictim)`): the
+    /// assister's unanswered counter on the victim goes up by 1 and the victim's counter on the
+    /// assister resets to 0. At 4 the assister starts dominating the victim (ASSIST DOM).
+    pub fn on_assist(&mut self, assister: &str, victim: &str) -> Option<DomEvent> {
+        let (a, v) = (assister.trim(), victim.trim());
+        if a.is_empty() || v.is_empty() || a.eq_ignore_ascii_case(v) {
+            return None;
+        }
+        let key = (a.to_string(), v.to_string());
+        let rev = (v.to_string(), a.to_string());
+        let n = self.counts.get(&key).copied().unwrap_or(0).saturating_add(1);
+        let event = if n == 4 && !self.dominated.contains(&key) {
+            self.dominated.insert(key.clone());
+            let total = self.dominated.iter().filter(|(d, _)| d == a).count() as u32;
+            Some(DomEvent::Domination { dominator: a.to_string(), victim: v.to_string(), total })
+        } else if self.dominated.contains(&rev) {
+            // Assisting a kill on the player who was dominating the assister -> assist revenge.
+            self.dominated.remove(&rev);
+            Some(DomEvent::Revenge { avenger: a.to_string(), former_dominator: v.to_string() })
+        } else {
+            None
+        };
+        self.counts.insert(key, n.min(12));
+        self.counts.insert(rev, 0);
+        event
+    }
+
+    /// Corrects the tracked domination relations with the exact `player_death` death_flags
+    /// learned from the demo: TF_DEATH_DOMINATION 0x1, ASSISTER_DOMINATION 0x2, REVENGE 0x4,
+    /// ASSISTER_REVENGE 0x8.
+    pub fn apply_exact_flags(
+        &mut self,
+        killer: &str,
+        victim: &str,
+        assister: Option<&str>,
+        flags: u16,
+    ) {
+        let k = killer.trim();
+        let v = victim.trim();
+        if k.is_empty() || v.is_empty() || k.eq_ignore_ascii_case(v) {
+            return;
+        }
+        let a = assister.map(str::trim).filter(|a| !a.is_empty());
+        use crate::livefeed::{
+            FLAG_ASSISTER_DOMINATION, FLAG_ASSISTER_REVENGE, FLAG_DOMINATION, FLAG_REVENGE,
+        };
+        if flags & FLAG_DOMINATION != 0 {
+            self.dominated.insert((k.to_string(), v.to_string()));
+        }
+        if flags & FLAG_ASSISTER_DOMINATION != 0 {
+            if let Some(a) = a {
+                if !a.eq_ignore_ascii_case(v) {
+                    self.dominated.insert((a.to_string(), v.to_string()));
+                }
+            }
+        }
+        if flags & FLAG_REVENGE != 0 {
+            self.dominated.remove(&(v.to_string(), k.to_string()));
+        }
+        if flags & FLAG_ASSISTER_REVENGE != 0 {
+            if let Some(a) = a {
+                self.dominated.remove(&(v.to_string(), a.to_string()));
+            }
+        }
+    }
+
     /// Records one killfeed kill (never call for team kills, suicides or "world" deaths).
     pub fn on_kill(&mut self, killer: &str, victim: &str) -> Option<DomEvent> {
         let (k, v) = (killer.trim(), victim.trim());
@@ -164,6 +237,51 @@ mod tests {
         assert!(d.dominated_by("C").is_empty());
         d.reset();
         assert!(d.dominates("A").is_empty());
+    }
+
+    #[test]
+    fn assists_count_toward_domination_and_death_resets_progress() {
+        let mut d = DomTracker::default();
+        // Two assists on B + two kills in the 4th event at 4 -> domination (2 assist + 2 kills).
+        assert!(d.on_assist("A", "B").is_none());
+        assert!(d.on_assist("A", "B").is_none());
+        assert!(d.on_kill("A", "B").is_none());
+        let ev = d.on_kill("A", "B");
+        assert!(matches!(ev, Some(DomEvent::Domination { .. })));
+        assert!(d.is_dominating("A", "B"));
+
+        // B killing A resets A's assist/kill progress on B to 0.
+        let mut d2 = DomTracker::default();
+        assert!(d2.on_assist("A", "B").is_none());
+        assert!(d2.on_assist("A", "B").is_none());
+        assert!(d2.on_kill("B", "A").is_none()); // B answers -> A's counter on B resets
+        for _ in 0..3 {
+            assert!(d2.on_kill("A", "B").is_none());
+        }
+        assert!(matches!(d2.on_kill("A", "B"), Some(DomEvent::Domination { .. })));
+    }
+
+    #[test]
+    fn assist_revenge_and_exact_flags() {
+        let mut d = DomTracker::default();
+        for _ in 0..4 {
+            d.on_kill("B", "A");
+        }
+        assert!(d.is_dominating("B", "A"));
+        // A assists the kill on B -> assist revenge, domination ends.
+        assert_eq!(
+            d.on_assist("A", "B"),
+            Some(DomEvent::Revenge { avenger: "A".into(), former_dominator: "B".into() })
+        );
+        assert!(!d.is_dominating("B", "A"));
+
+        // Exact flags from the demo set/clear relations directly.
+        d.apply_exact_flags("A", "B", None, 0x1);
+        assert!(d.is_dominating("A", "B"));
+        d.apply_exact_flags("A", "B", Some("C"), 0x2);
+        assert!(d.is_dominating("C", "B"));
+        d.apply_exact_flags("B", "A", None, 0x4);
+        assert!(!d.is_dominating("A", "B"));
     }
 
     #[test]
