@@ -1489,21 +1489,48 @@ impl Engine {
             Ok(mut s) => std::mem::take(&mut s.demo_dom_sync),
             Err(p) => std::mem::take(&mut p.into_inner().demo_dom_sync),
         };
+        let me = crate::livefeed::clean_name(&self.own_name);
         for d in dom_sync {
             if d.flags & crate::livefeed::FLAG_FEIGN_DEATH != 0 {
                 continue;
             }
-            let k = d.killer.trim();
-            let v = d.victim.trim();
-            if k.is_empty() || v.is_empty() || k.eq_ignore_ascii_case(v) || k.eq_ignore_ascii_case("World") {
+            let k = d.killer.trim().to_string();
+            let v = d.victim.trim().to_string();
+            if k.is_empty() || v.is_empty() || k.eq_ignore_ascii_case(&v) || k.eq_ignore_ascii_case("World") {
                 continue;
             }
-            if let Some(a) = d.assister.as_deref().map(str::trim).filter(|a| {
-                !a.is_empty() && !a.eq_ignore_ascii_case(v) && !a.eq_ignore_ascii_case(k)
-            }) {
-                self.all_dom.on_assist(a, v);
+            let assister = d
+                .assister
+                .as_deref()
+                .map(str::trim)
+                .filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case(&v) && !a.eq_ignore_ascii_case(&k))
+                .map(|a| a.to_string());
+            if let Some(a) = assister.as_deref() {
+                self.all_dom.on_assist(a, &v);
             }
-            self.all_dom.apply_exact_flags(k, v, d.assister.as_deref(), d.flags);
+            self.all_dom.apply_exact_flags(&k, &v, assister.as_deref(), d.flags);
+            // The same demo-flushed assists also feed the local player's domination trash-talk
+            // tracker (`self.dom`), which is keyed by clean_name(own_name) like on_killfeed.
+            if !me.is_empty() {
+                let own_k = same_player_name(&k, &self.own_name);
+                let own_v = same_player_name(&v, &self.own_name);
+                let own_a = assister.as_deref().map(|a| same_player_name(a, &self.own_name)).unwrap_or(false);
+                if own_k || own_v || own_a {
+                    let mk = if own_k { me.clone() } else { k.clone() };
+                    let mv = if own_v { me.clone() } else { v.clone() };
+                    let ma = assister.as_ref().map(|a| if own_a { me.clone() } else { a.clone() });
+                    if let Some(a) = ma.as_deref() {
+                        if own_a {
+                            if let Some(ev) = self.dom.on_assist(&me, &mv) {
+                                self.announce_dom_event(&ev);
+                            }
+                        } else if own_v {
+                            self.dom.on_assist(a, &me);
+                        }
+                    }
+                    self.dom.apply_exact_flags(&mk, &mv, ma.as_deref(), d.flags);
+                }
+            }
         }
         let now = Instant::now();
         if now.duration_since(self.last_tf2_check) >= Duration::from_secs(2) {
@@ -2919,6 +2946,36 @@ impl Engine {
         self.chat_confirm(if on { "Auto Death Excuses On" } else { "Auto Death Excuses Off" }, confirm_ch.as_deref());
     }
 
+    /// Posts a domination/revenge trash-talk line for an own-player domination event learned
+    /// from the demo assist/exact-flag sync (the live kill path handles its own events inline).
+    fn announce_dom_event(&mut self, ev: &DomEvent) {
+        if !self.cfg.trash_talk {
+            return;
+        }
+        match ev {
+            DomEvent::Domination { victim, .. } => {
+                let seq = self.dom_talk_seq;
+                self.dom_talk_seq = seq.wrapping_add(1);
+                let msg = crate::trashtalk::domination_line(victim, seq);
+                let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+                self.dbg(&format!("killfeed: DOMINATION on {victim} (demo assist sync) -> trash talk: {msg}"));
+                self.send_plain_message(&msg, ch);
+                self.trash_burst_last = Instant::now();
+            }
+            DomEvent::Revenge { former_dominator, .. } => {
+                let seq = self.revenge_seq;
+                self.revenge_seq = seq.wrapping_add(1);
+                let msg = crate::trashtalk::revenge_line(former_dominator, seq);
+                let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+                self.dbg(&format!(
+                    "killfeed: REVENGE on {former_dominator} (demo assist sync) -> trash talk: {msg}"
+                ));
+                self.send_plain_message(&msg, ch);
+                self.trash_burst_last = Instant::now();
+            }
+        }
+    }
+
     /// Killfeed handler: own kills -> trash talk (when enabled); own deaths -> death excuses
     /// (when enabled). Both are read from the same console.log killfeed lines.
     fn on_killfeed(&mut self, line: &str) {
@@ -2983,11 +3040,16 @@ impl Engine {
         // dominated player killing their dominator earns revenge and clears it. Only the
         // local player's pairs matter here; team kills and "world" deaths never count.
         let is_world = k.weapon.eq_ignore_ascii_case("world");
+        // Tracked names are clean_name()-normalised so the live killfeed keys match the
+        // demo-flushed assist/exact-flag sync (which also uses clean_name).
+        let me = crate::livefeed::clean_name(&self.own_name);
+        let dom_victim = crate::livefeed::clean_name(&victim_clean);
+        let dom_killer = crate::livefeed::clean_name(&k.killer);
         let dom_event = if (own_kill || own_death) && !teamkill && !is_world {
             if own_kill {
-                self.dom.on_kill(&self.own_name, &victim_clean)
+                self.dom.on_kill(&me, &dom_victim)
             } else {
-                self.dom.on_kill(&k.killer, &self.own_name)
+                self.dom.on_kill(&dom_killer, &me)
             }
         } else {
             None
