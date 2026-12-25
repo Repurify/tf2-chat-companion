@@ -112,6 +112,13 @@ pub fn weapon_class(weapon: &str) -> Option<&'static str> {
     if w.is_empty() {
         return None;
     }
+    // Exact console-token lookup first (researched from items_game.txt + tf/console.log +
+    // client.dll): avoids substring accidents like "bat" matching "battleaxe" or
+    // "pistol" guessing scout for the all-class stock Pistol. A known token mapped to ""
+    // means the killer class cannot be inferred from the weapon alone.
+    if let Some(&(_, cls)) = crate::weapon_tokens::WEAPON_TOKEN_CLASSES.iter().find(|(t, _)| *t == w) {
+        return if cls.is_empty() { None } else { Some(cls) };
+    }
     for (class, keys) in CLASS_WEAPONS {
         if keys.iter().any(|k| w.contains(k)) {
             return Some(class);
@@ -605,14 +612,28 @@ const WEAPON_LINES: &[(&str, &[&str])] = &[
         "{name} got two-tapped.",
         "scattergun says hi, {name}.",
     ]),
-    // TF2's console killfeed prints Force-a-Nature as `pep_pistol` (its entity class), not
-    // `force_a_nature`; keep both needles pointing at the same pool.
+    // Pretty Boy's Pocket Pistol: TF2 killfeed token is `pep_pistol` (item_logname), NOT
+    // Force-a-Nature (`force_a_nature`). Do not alias this to FaN.
     ("pep_pistol", &[
-        "{name} got pushed off the planet.",
-        "FaN says bye, {name}.",
-        "{name} got launched.",
-        "{name} got flung.",
-        "{name} went flying.",
+        "pocket pistol says hi, {name}.",
+        "{name} got pocketed.",
+        "pretty boy'd, {name}.",
+        "{name} got put in my pocket.",
+        "pocket pistol diff, {name}.",
+    ]),
+    ("soda_popper", &[
+        "soda popper says hi, {name}.",
+        "{name} got popped.",
+        "soda popper diff, {name}.",
+        "{name} couldn't handle the hype.",
+        "{name} got double popped.",
+    ]),
+    ("pep_brawlerblaster", &[
+        "Baby Face says hi, {name}.",
+        "{name} got outrun by a blaster.",
+        "blaster diff, {name}.",
+        "{name} couldn't catch the blaster.",
+        "blasted, {name}.",
     ]),
     ("force_a_nature", &[
         "{name} got pushed off the planet.",
@@ -1707,23 +1728,87 @@ mod tests {
 
     #[test]
     fn force_a_nature_killfeed_token_uses_fan_pool() {
-        // The console killfeed token for Force-a-Nature is `pep_pistol`, not `force_a_nature`.
-        let p = weapon_pool("pep_pistol").expect("pep_pistol maps to a weapon pool");
-        let p2 = weapon_pool("force_a_nature").expect("force_a_nature maps to a weapon pool");
-        assert_eq!(p, p2);
+        // Force-a-Nature's console token is `force_a_nature`; `pep_pistol` is the
+        // Pretty Boy's Pocket Pistol and must NOT share the FaN pool.
+        let p = weapon_pool("force_a_nature").expect("force_a_nature maps to a weapon pool");
+        assert!(p.iter().any(|l| l.contains("pushed off the planet")), "{:?}", p);
+        let pocket = weapon_pool("pep_pistol").expect("pep_pistol maps to its own weapon pool");
+        assert_ne!(p, pocket);
+        assert!(pocket.iter().any(|l| l.contains("pocket pistol")), "{:?}", pocket);
         let l = line_for(
+            "Bob",
+            KillStyle { weapon: "force_a_nature", class: Some("scout"), crit: false, headshot: false },
+            0,
+            &[],
+        );
+        assert!(l.contains("planet") || l.contains("FaN") || l.contains("launched") || l.contains("flung") || l.contains("flying"), "{l}");
+        let l2 = line_for(
             "Bob",
             KillStyle { weapon: "pep_pistol", class: Some("scout"), crit: false, headshot: false },
             0,
             &[],
         );
-        assert!(l.contains("planet") || l.contains("FaN") || l.contains("launched") || l.contains("flung") || l.contains("flying"), "{l}");
+        assert!(l2.to_lowercase().contains("pocket"), "{l2}");
         let scout = CLASS_LINES.iter().find(|(c, _)| *c == "scout").unwrap().1;
         for t in scout {
-            assert!(!t.to_lowercase().contains("soda popper"), "class pool names a specific unlock: {t}");
+            let low = t.to_lowercase();
+            assert!(!low.contains("soda popper") && !low.contains("pocket pistol") && !low.contains("force-a-nature"), "class pool names a specific unlock: {t}");
         }
-        let l = line_for("Bob", plain(Some("scout")), 2, &[]);
-        assert!(!l.to_lowercase().contains("soda popper"), "{l}");
+    }
+
+    #[test]
+    fn console_weapon_tokens_map_to_the_right_class() {
+        // Researched from items_game.txt (item_logname/item_class), tf/console.log kill
+        // lines and client.dll class names. Every token below has a unique killer class
+        // (or deliberately none when the weapon is all-class / ambiguous).
+        let cases: &[(&str, Option<&str>)] = &[
+            ("pep_pistol", Some("scout")),         // Pretty Boy's Pocket Pistol (NOT Force-a-Nature)
+            ("force_a_nature", Some("scout")),
+            ("soda_popper", Some("scout")),
+            ("pep_brawlerblaster", Some("scout")), // Baby Face's Blaster
+            ("shortstop", Some("scout")),
+            ("scattergun", Some("scout")),
+            ("rocketlauncher_directhit", Some("soldier")), // The Direct Hit
+            ("quake_rl", Some("soldier")),         // The Original
+            ("airstrike", Some("soldier")),
+            ("dumpster_device", Some("soldier")),  // Beggar's Bazooka
+            ("disciplinary_action", Some("soldier")),
+            ("unique_pickaxe_escape", Some("soldier")), // Escape Plan
+            ("shotgun_soldier", Some("soldier")),
+            ("shotgun_primary", Some("engineer")),
+            ("shotgun_pyro", Some("pyro")),
+            ("shotgun_hwg", Some("heavy")),
+            ("flamethrower", Some("pyro")),
+            ("deflect_rocket", Some("pyro")),
+            ("dragons_fury_bonus", Some("pyro")),
+            ("syringegun_medic", Some("medic")),
+            // SMG is Sniper's secondary, but the sniper class pool is rifle-flavoured
+            // ("sniped from across the map") so it stays unmapped by design.
+            ("smg", None),
+            ("long_heatmaker", Some("heavy")),
+            ("awper_hand", Some("sniper")),
+            ("pro_rifle", Some("sniper")),         // Hitman's Heatmaker
+            ("nessieclub", Some("demoman")),
+            ("battleaxe", Some("demoman")),        // Scotsman's Skullcutter (must not match scout "bat")
+            ("splendid_screen", Some("demoman")),
+            ("wrangler_kill", Some("engineer")),
+            ("robot_arm_combo_kill", Some("engineer")),
+            ("taunt_heavy", Some("heavy")),
+            ("ball", Some("scout")),
+            // Known tokens with no single killer class: must return None, not a guess.
+            ("world", None),
+            ("bleed_kill", None),
+            ("player", None),
+            ("pistol", None),                      // scout + engineer
+            ("fryingpan", None),                   // all-class
+            ("demokatana", None),                  // demoman + soldier
+        ];
+        for (tok, want) in cases {
+            assert_eq!(weapon_class(tok), *want, "token {tok}");
+        }
+        // Tokens absent from the table still use the legacy substring guesser.
+        assert_eq!(weapon_class("tf_projectile_pipe_remote"), Some("demoman"));
+        assert_eq!(weapon_class("mkb42_unknown_token"), None);
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub mod ru_words;
 pub mod segment;
 pub mod selftest;
 pub mod sys;
+mod weapon_tokens;
 pub mod theme;
 pub mod trashtalk;
 pub mod deathsay;
