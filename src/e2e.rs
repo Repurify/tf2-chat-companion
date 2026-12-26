@@ -1223,6 +1223,115 @@ pub fn run() -> i32 {
     );
     std::thread::sleep(Duration::from_millis(300));
 
+    // ---- 11d1b. reconnect / autobalance resets domination counters -----------------------
+    let rc_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk on".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(rc_before)
+                .any(|c| c == "say_party \"[Auto Trash Talk On]\"")
+        },
+        5000,
+    );
+    // 3 kills, reconnect, 2 kills -> only 2 unanswered after reconnect (no dom); 2 more -> dom.
+    let rc_after_on = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &[
+            "TestPlayer killed ResetVictim with scattergun.",
+            "TestPlayer killed ResetVictim with scattergun.",
+            "TestPlayer killed ResetVictim with scattergun.",
+            "ResetVictim connected",
+            "TestPlayer killed ResetVictim with scattergun.",
+            "TestPlayer killed ResetVictim with scattergun.",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(900));
+    let reset_lines: std::collections::HashSet<String> = (0..64u64)
+        .map(|seq| format!("say \"{}\"", crate::trashtalk::domination_line("ResetVictim", seq)))
+        .collect();
+    let rc_no_false = mock
+        .say_commands()
+        .iter()
+        .skip(rc_after_on)
+        .all(|c| !reset_lines.contains(c));
+    let rc_before_dom = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &[
+            "TestPlayer killed ResetVictim with scattergun.",
+            "TestPlayer killed ResetVictim with scattergun.",
+        ],
+    );
+    let rc_dom = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(rc_before_dom)
+                .any(|c| reset_lines.contains(c))
+        },
+        5000,
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    // Autobalance line resets the pair too: 3 kills, moved team, 2 kills -> no dom; 2 more -> dom.
+    let ab_after = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &[
+            "TestPlayer killed BalanceVictim with scattergun.",
+            "TestPlayer killed BalanceVictim with scattergun.",
+            "TestPlayer killed BalanceVictim with scattergun.",
+            "BalanceVictim was moved to the other team for game balance",
+            "TestPlayer killed BalanceVictim with scattergun.",
+            "TestPlayer killed BalanceVictim with scattergun.",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(900));
+    let balance_lines: std::collections::HashSet<String> = (0..64u64)
+        .map(|seq| format!("say \"{}\"", crate::trashtalk::domination_line("BalanceVictim", seq)))
+        .collect();
+    let ab_no_false = mock
+        .say_commands()
+        .iter()
+        .skip(ab_after)
+        .all(|c| !balance_lines.contains(c));
+    let ab_before_dom = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &[
+            "TestPlayer killed BalanceVictim with scattergun.",
+            "TestPlayer killed BalanceVictim with scattergun.",
+        ],
+    );
+    let ab_dom = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(ab_before_dom)
+                .any(|c| balance_lines.contains(c))
+        },
+        5000,
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk off".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(3)
+                .any(|c| c == "say_party \"[Auto Trash Talk Off]\"")
+        },
+        5000,
+    );
+    c.check(
+        "reconnect and autobalance reset the domination counter (no false dom; 4 real kills still dom)",
+        rc_no_false && rc_dom && ab_no_false && ab_dom,
+        format!("reconnect_no_false={rc_no_false} reconnect_dom={rc_dom} balance_no_false={ab_no_false} balance_dom={ab_dom}"),
+    );
+    std::thread::sleep(Duration::from_millis(400));
+
     // ---- 11e. Players tab ignore list: kills/deaths involving ignored names or IDs --------
     let say_before_ign = mock.say_commands().len();
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk on".into())));

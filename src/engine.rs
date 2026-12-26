@@ -190,6 +190,20 @@ fn team_label(team: u8) -> String {
     }
 }
 
+/// Parses a `status` connected-time field (`HH:MM:SS`, `MM:SS` or seconds) into seconds.
+fn parse_connected_secs(s: &str) -> u64 {
+    let s = s.trim();
+    if s.is_empty() {
+        return 0;
+    }
+    let mut total = 0u64;
+    for part in s.split(':') {
+        let Ok(n) = part.parse::<u64>() else { return 0 };
+        total = total.saturating_mul(60).saturating_add(n);
+    }
+    total
+}
+
 fn team_rank(team: &str) -> u8 {
     match team {
         "BLU" => 0,
@@ -536,6 +550,7 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         status_rows: Vec::new(),
         alias_announced: HashSet::new(),
         alias_join_announce_pending: false,
+        demo_teams: HashMap::new(),
         console_status_buf: String::new(),
         console_status_last: Instant::now() - Duration::from_secs(60),
         name_failed: HashSet::new(),
@@ -870,6 +885,9 @@ struct Engine {
     status_sids: HashSet<String>,
     /// Latest `status` player rows (name, connected time, ping) for the Players scoreboard.
     status_rows: Vec<StatusEntry>,
+    /// Last demo-reported team per SteamID (1 spectator, 2 RED, 3 BLU): a change resets
+    /// domination relations for that player (spectator round-trip, autobalance, team switch).
+    demo_teams: HashMap<String, u8>,
     /// Custom-alias SteamIDs already announced in party chat for the current roster (so each
     /// player is announced once per join, not again on every status poll).
     alias_announced: HashSet<String>,
@@ -1689,6 +1707,29 @@ impl Engine {
             self.aliases.save();
         }
         self.refresh_player_rows(&demo_players, &pending_kills);
+        // Demo team changes (delayed but catches spectator round-trips / autobalances that the
+        // console never names): any change of a player's team resets their domination pairs.
+        let mut team_resets: Vec<String> = Vec::new();
+        for dp in &demo_players {
+            if dp.team == 0 {
+                continue;
+            }
+            let sid = crate::aliases::canonical_steam_id(&dp.steam_id).or_else(|| {
+                self.status_rows
+                    .iter()
+                    .find(|s| same_player_name(&s.name, &dp.name))
+                    .and_then(|s| crate::aliases::canonical_steam_id(&s.sid))
+            });
+            let Some(sid) = sid else { continue };
+            if let Some(old) = self.demo_teams.insert(sid, dp.team) {
+                if old != dp.team {
+                    team_resets.push(crate::livefeed::clean_name(&dp.name));
+                }
+            }
+        }
+        for name in team_resets {
+            self.reset_player_dom(&name);
+        }
         let me = crate::livefeed::clean_name(&self.own_name);
         for d in dom_sync {
             if d.flags & crate::livefeed::FLAG_FEIGN_DEATH != 0 {
@@ -1841,6 +1882,35 @@ impl Engine {
         }
     }
 
+    /// TF2's `RemoveNemesisRelationships` clears every domination/revenge counter involving
+    /// a player when they leave, reconnect, change team, go spectator and come back, or get
+    /// auto-balanced. Reset both trackers for that player (clean_name keys, like on_killfeed).
+    fn reset_player_dom(&mut self, name: &str) {
+        let clean = crate::livefeed::clean_name(name);
+        if clean.is_empty() {
+            return;
+        }
+        self.dom.on_leave(&clean);
+        self.all_dom.on_leave(&clean);
+        if self
+            .last_dom_announce
+            .as_ref()
+            .map(|(v, _)| same_player_name(v, &clean))
+            .unwrap_or(false)
+        {
+            self.last_dom_announce = None;
+        }
+        if self
+            .last_rev_announce
+            .as_ref()
+            .map(|(v, _)| same_player_name(v, &clean))
+            .unwrap_or(false)
+        {
+            self.last_rev_announce = None;
+        }
+        self.dbg(&format!("dom reset: {clean} left/reconnected/changed team/spectated"));
+    }
+
     fn on_line(&mut self, line: &str) {
         // Map loads reset con_logfile unless TF2 was started with -condebug.
         if line.contains("Redownloading all lightmaps")
@@ -1863,18 +1933,32 @@ impl Engine {
                 s.console_kills.clear();
             }
         }
-        // Changing teams clears nemesis relations in TF2 (RemoveNemesisRelationships); we
-        // only track the local player's pairs, so a team switch / our own auto-balance
-        // resets everything.
-        if line.starts_with("You have switched to team ")
-            || line.contains(" was moved to the other team for game balance")
-                && same_player_name(
-                    line.split(" was moved to the other team for game balance").next().unwrap_or("").trim(),
-                    &self.own_name,
-                )
-        {
+        // TF2 clears nemesis/domination relations (RemoveNemesisRelationships) when a player
+        // leaves/reconnects, changes team, goes spectator, returns from spectator, or is
+        // auto-balanced. Handle every console form plus status/demo detection below so a stale
+        // kill counter can never produce a false domination later (e.g. after a reconnect).
+        let ev_line = chat::strip_timestamp_prefix(line).unwrap_or(line).trim();
+        if ev_line.starts_with("You have switched to team ") || ev_line == "Teams have been switched." {
             self.dom.reset();
             self.all_dom.reset();
+            self.dbg("dom reset: local team switch / teams switched");
+        } else if let Some(name) = ev_line.strip_suffix(" connected") {
+            // Joining the server / reconnecting after a leave creates a fresh player entity.
+            if !name.trim().is_empty() && !name.contains(':') {
+                self.reset_player_dom(name);
+            }
+        }
+        if let Some(idx) = ev_line.find(" was moved to the other team") {
+            let name = ev_line[..idx].trim();
+            if !name.is_empty() {
+                if same_player_name(name, &self.own_name) {
+                    self.dom.reset();
+                    self.all_dom.reset();
+                    self.dbg("dom reset: local auto-balance");
+                } else {
+                    self.reset_player_dom(name);
+                }
+            }
         }
         // TF2's client `status` player list is printed to console.log; the RCON reply body for
         // `status` is empty on current builds. Learn player names / our own SteamID from these
@@ -1958,7 +2042,7 @@ impl Engine {
         if status_rows.is_empty() {
             return;
         }
-        self.status_rows = status_rows.clone();
+        let old_rows = std::mem::replace(&mut self.status_rows, status_rows.clone());
         let players: Vec<(String, String)> = status_rows
             .iter()
             .map(|r| (r.sid.clone(), r.name.clone()))
@@ -1989,6 +2073,27 @@ impl Engine {
         // is announced at most once per join. On connecting to a server, the first full roster
         // sends a single summary line; afterwards only players who newly connect are announced.
         let current_sids: HashSet<String> = self.status_sids.clone();
+        // Status-roster fallback for leave/reconnect: a player who vanished from the roster is
+        // gone; a player whose connected timer went backwards reconnected (new userid/session).
+        for old in &old_rows {
+            if let Some(canon) = crate::aliases::canonical_steam_id(&old.sid) {
+                if !current_sids.contains(&canon) {
+                    self.reset_player_dom(&old.name);
+                }
+            }
+        }
+        for new in &status_rows {
+            let Some(canon) = crate::aliases::canonical_steam_id(&new.sid) else { continue };
+            if let Some(old) = old_rows.iter().find(|r| {
+                crate::aliases::canonical_steam_id(&r.sid).as_deref() == Some(canon.as_str())
+            }) {
+                let old_s = parse_connected_secs(&old.connected);
+                let new_s = parse_connected_secs(&new.connected);
+                if old_s > 0 && new_s > 0 && new_s < old_s {
+                    self.reset_player_dom(&new.name);
+                }
+            }
+        }
         self.alias_announced.retain(|sid| current_sids.contains(sid));
         if self.cfg.alias_join_announce {
             if previous_sids.is_empty() {
