@@ -1208,6 +1208,30 @@ fn pick_index(seq: u64, salt: u64, len: usize) -> usize {
     (mix64(seq ^ salt) as usize) % len
 }
 
+/// Rotating permutation index for small pools (headshot / crit lines): steps through every
+/// entry once before repeating, instead of hash-mod, which can land on the same index for
+/// several nearby `seq` values (headshots kept returning "got their bell rung").
+fn cycle_index(seq: u64, salt: u64, len: usize) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let n = len as u64;
+    let gcd = |mut a: u64, mut b: u64| {
+        while b != 0 {
+            let t = a % b;
+            a = b;
+            b = t;
+        }
+        a
+    };
+    let mut step = 1 + (salt % (n - 1));
+    while gcd(step, n) != 1 {
+        step = (step % (n - 1)) + 1;
+    }
+    let offset = salt.rotate_left(17) % n;
+    ((seq % n).wrapping_mul(step).wrapping_add(offset) % n) as usize
+}
+
 /// Folds common accented Latin characters to ASCII; other non-ASCII characters are dropped by
 /// `ascii_clean`. TF2 chat is fine with Unicode, but community servers (e.g. UGC) run a
 /// non-ASCII chat filter that blocks the whole message - trash talk names must stay pure ASCII.
@@ -1269,30 +1293,52 @@ fn safe_name(fallback: &str) -> &'static str {
     }
 }
 
-/// Shortens a victim name for chat: ASCII only, max 22 chars (three dots when cut).
+/// Victim name for chat: ASCII-cleaned only (community servers filter non-ASCII). The FULL
+/// name is kept whenever the finished line fits TF2's 120-char budget; only an exceptionally
+/// long name is shortened, and only by as much as the line needs (see `render`).
 fn short_victim(victim: &str) -> String {
     let v = ascii_clean(victim);
     let v = v.trim();
     if v.is_empty() {
-        return safe_name("victim").to_string();
-    }
-    let n = v.chars().count();
-    if n <= 22 {
-        v.to_string()
+        safe_name("victim").to_string()
     } else {
-        let mut s: String = v.chars().take(19).collect();
-        s.push_str("...");
-        s.trim().to_string()
+        v.to_string()
     }
 }
 
-/// Fills a template: `{name}` / `{victim}` / `{v}` become the victim's (shortened) name.
+fn cap_120(mut s: String) -> String {
+    if s.chars().count() > 120 {
+        s = s.chars().take(117).collect::<String>();
+        s.push_str("...");
+    }
+    s
+}
+
+/// Fills a template: `{name}` / `{victim}` / `{v}` become the victim's full cleaned name.
+/// If the full name would push the line over 120 chars, the name alone is shortened just
+/// enough to fit; normal names (including decorated ones like `[Clan] Long Name`) stay whole.
 pub fn render(template: &str, victim: &str) -> String {
     let name = short_victim(victim);
-    template
-        .replace("{name}", &name)
-        .replace("{victim}", &name)
-        .replace("{v}", &name)
+    let fill = |n: &str| {
+        template
+            .replace("{name}", n)
+            .replace("{victim}", n)
+            .replace("{v}", n)
+    };
+    let full = fill(&name);
+    if full.chars().count() <= 120 {
+        return full;
+    }
+    let overhead = template
+        .replace("{name}", "")
+        .replace("{victim}", "")
+        .replace("{v}", "")
+        .chars()
+        .count();
+    let max_name = 120usize.saturating_sub(overhead + 3).max(6);
+    let mut short: String = name.chars().take(max_name).collect();
+    short.push_str("...");
+    cap_120(fill(short.trim()))
 }
 
 /// Returns the trash-talk line for kill number `seq`.
@@ -1326,10 +1372,10 @@ pub fn line_for(victim: &str, style: KillStyle, seq: u64, custom: &[String]) -> 
         return render(WITH_VICTIM[0], victim);
     }
     if style.headshot {
-        return render(HEADSHOT_LINES[pick_index(seq, 0x51ED_270B, HEADSHOT_LINES.len())], victim);
+        return render(HEADSHOT_LINES[cycle_index(seq, 0x51ED_270B, HEADSHOT_LINES.len())], victim);
     }
     if style.crit {
-        return render(CRIT_LINES[pick_index(seq, 0xC2B2_AE3D, CRIT_LINES.len())], victim);
+        return render(CRIT_LINES[cycle_index(seq, 0xC2B2_AE3D, CRIT_LINES.len())], victim);
     }
     let ctx_pool: Option<&'static [&'static str]> = weapon_pool(style.weapon).or_else(|| {
         style
@@ -1413,20 +1459,27 @@ fn short_name(victim: &str, max: usize) -> String {
 /// `crit_like` = at least one kill in the burst was a crit or a one-shot; `seq` rotates the pool.
 pub fn burst_line(victims: &[&str], crit_like: bool, seq: u64) -> String {
     let n = victims.len();
-    let names: Vec<String> = victims.iter().take(4).map(|v| short_name(v, 12)).collect();
-    let mut joined = names.join(", ");
-    if n > 4 {
-        joined.push_str(&format!(" +{}", n - 4));
-    }
     let pool: &[&str] = if n >= 3 && crit_like { GROUP_CRIT } else { GROUP_GENERIC };
     let t = pool[(seq as usize) % pool.len()];
-    let out = t.replace("{names}", &joined).replace("{n}", &n.to_string());
-    if out.chars().count() > 120 {
-        let mut c: String = out.chars().take(117).collect();
-        c.push_str("...");
-        c
+    let fit = |max: usize| -> String {
+        let names: Vec<String> = victims
+            .iter()
+            .take(4)
+            .map(|v| if max == 0 { short_victim(v) } else { short_name(v, max) })
+            .collect();
+        let mut joined = names.join(", ");
+        if n > 4 {
+            joined.push_str(&format!(" +{}", n - 4));
+        }
+        t.replace("{names}", &joined).replace("{n}", &n.to_string())
+    };
+    // Prefer the full names; only fall back to short (12-char) names if four full names
+    // cannot fit in one chat line.
+    let full = fit(0);
+    if full.chars().count() <= 120 {
+        full
     } else {
-        out
+        cap_120(fit(12))
     }
 }
 
@@ -1674,6 +1727,22 @@ mod tests {
     }
 
     #[test]
+    fn headshot_pool_cycles_all_lines_without_repeating() {
+        let hs_style = KillStyle { weapon: "sniperrifle", class: Some("sniper"), crit: true, headshot: true };
+        let mut seen = std::collections::HashSet::new();
+        for seq in 1..=HEADSHOT_LINES.len() as u64 {
+            seen.insert(line_for("Bob", hs_style, seq, &[]));
+        }
+        assert_eq!(seen.len(), HEADSHOT_LINES.len(), "every headshot line should appear once per cycle: {seen:?}");
+        let crit_style = KillStyle { weapon: "scattergun", class: Some("scout"), crit: true, headshot: false };
+        let mut crit_seen = std::collections::HashSet::new();
+        for seq in 1..=CRIT_LINES.len() as u64 {
+            crit_seen.insert(line_for("Bob", crit_style, seq, &[]));
+        }
+        assert_eq!(crit_seen.len(), CRIT_LINES.len(), "every crit line should appear once per cycle");
+    }
+
+    #[test]
     fn crit_lines_for_non_headshot_crits() {
         let crit_style = KillStyle { weapon: "scattergun", class: Some("scout"), crit: true, headshot: false };
         let l = line_for("Bob", crit_style, 0, &[]);
@@ -1768,9 +1837,19 @@ mod tests {
     }
 
     #[test]
-    fn long_victim_is_shortened() {
-        let l = line_for("A_Very_Long_Player_Name_That_Keeps_Going", plain(None), 0, &[]);
-        assert!(l.chars().count() <= 60, "{l}");
+    fn full_victim_name_is_kept_when_it_fits() {
+        let name = "[Chud] Morbidly A Beast";
+        let l = line_for(name, plain(None), 0, &[]);
+        assert!(l.contains(name), "full victim name must be kept: {l}");
+        assert!(l.chars().count() <= 120, "{l}");
+        assert!(l.is_ascii(), "{l}");
+    }
+
+    #[test]
+    fn only_an_overflowing_long_victim_is_shortened() {
+        let huge = "A_Very_Long_Player_Name_That_Keeps_Going_And_Going_And_Going_And_Going_And_Going_And_Going_And_Going_And_Going_On";
+        let l = line_for(huge, plain(None), 0, &[]);
+        assert!(l.chars().count() <= 120, "{l}");
         assert!(l.contains("..."));
         assert!(l.is_ascii(), "{l}");
     }

@@ -32,32 +32,54 @@ fn strip_decor(s: &str) -> String {
         .to_string()
 }
 
-/// Shortens a killer name for chat: ASCII only (community servers like UGC filter non-ASCII
-/// chat), max 22 chars, three dots when cut.
+/// Killer name for chat: ASCII-cleaned only (community servers like UGC filter non-ASCII).
+/// The full name is kept whenever the finished line fits; only an overflowing line shortens
+/// the name, just enough to fit (see `render`).
 fn short_killer(killer: &str) -> String {
     let v = crate::trashtalk::ascii_clean(killer);
     let v = v.trim();
     if v.is_empty() {
-        return "someone".to_string();
-    }
-    if v.chars().count() <= 22 {
-        v.to_string()
+        "someone".to_string()
     } else {
-        let mut s: String = v.chars().take(19).collect();
-        s.push_str("...");
-        s.trim().to_string()
+        v.to_string()
     }
 }
 
-/// Fills a template: `{name}` / `{killer}` / `{v}` = killer's name, `{weapon}` = tidy weapon.
+fn cap_120(mut s: String) -> String {
+    if s.chars().count() > 120 {
+        s = s.chars().take(117).collect::<String>();
+        s.push_str("...");
+    }
+    s
+}
+
+/// Fills a template: `{name}` / `{killer}` / `{v}` = killer's full name, `{weapon}` = tidy
+/// weapon. Full names stay whole unless the rendered line would exceed 120 chars.
 pub fn render(template: &str, killer: &str, weapon: &str) -> String {
     let name = short_killer(killer);
     let w = tidy_weapon(weapon);
-    template
-        .replace("{name}", &name)
-        .replace("{killer}", &name)
-        .replace("{v}", &name)
+    let fill = |n: &str| {
+        template
+            .replace("{name}", n)
+            .replace("{killer}", n)
+            .replace("{v}", n)
+            .replace("{weapon}", &w)
+    };
+    let full = fill(&name);
+    if full.chars().count() <= 120 {
+        return full;
+    }
+    let overhead = template
+        .replace("{name}", "")
+        .replace("{killer}", "")
+        .replace("{v}", "")
         .replace("{weapon}", &w)
+        .chars()
+        .count();
+    let max_name = 120usize.saturating_sub(overhead + 3).max(6);
+    let mut short: String = name.chars().take(max_name).collect();
+    short.push_str("...");
+    cap_120(fill(short.trim()))
 }
 
 /// Built-in death-excuse templates. `{name}` = the player who killed you.
@@ -320,10 +342,20 @@ mod tests {
     }
 
     #[test]
-    fn long_killer_is_shortened() {
-        let l = line_for("A_Very_Long_Player_Name_That_Keeps_Going", "scattergun", 0, &[]);
-        assert!(l.chars().count() <= 60, "{l}");
-        assert!(l.contains("...") || !l.contains("A_Very_Long_Player_Name_That_Keeps_Going"));
+    fn full_killer_name_is_kept_when_it_fits() {
+        let name = "[Chud] Morbidly A Beast";
+        let l = line_for(name, "scattergun", 0, &[]);
+        assert!(l.contains(name), "full killer name must be kept: {l}");
+        assert!(l.chars().count() <= 120, "{l}");
+        assert!(l.is_ascii(), "{l}");
+    }
+
+    #[test]
+    fn only_an_overflowing_long_killer_is_shortened() {
+        let huge = "A_Very_Long_Player_Name_That_Keeps_Going_And_Going_And_Going_And_Going_And_Going_And_Going_And_Going_And_Going_On";
+        let l = line_for(huge, "scattergun", 0, &[]);
+        assert!(l.chars().count() <= 120, "{l}");
+        assert!(l.contains("...") || !l.contains(huge));
         assert!(l.is_ascii(), "{l}");
     }
 
