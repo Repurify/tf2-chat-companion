@@ -1,6 +1,6 @@
 [package]
 name = "tf2-chat-companion"
-version = "1.25.2"
+version = "1.26.0"
 edition = "2021"
 description = "TF2 Chat Companion - real-time chat translation, party relay, slash commands, sticky modes, Morse and shared-key encryption for a running Team Fortress 2 client"
 
@@ -21,6 +21,7 @@ unicode-segmentation = "1"
 png = "0.17"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_UI_Input_KeyboardAndMouse",

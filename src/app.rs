@@ -1,6 +1,6 @@
 //! Minimal egui desktop UI for the TF2 Universal Chat Translator.
 //!
-//! Pages: Translator, Killfeed (optional), Commands, Encryption, Settings.
+//! Pages: Translator, Killfeed (optional), Players (optional), Auto-Message, Commands, Encryption, Settings.
 
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use egui::{Align, Color32, Frame, Layout, RichText, ScrollArea, Stroke, TextEdit, Vec2};
 
-use crate::config::{self, provider_label, AppConfig};
+use crate::config::{self, provider_label, AppConfig, AutoMessage};
 use crate::crypto;
 use crate::engine::{self, EngineHandle, EngineMsg, SharedState, UiCmd};
 use crate::history::{HistoryEntry, HistoryStore};
@@ -25,24 +25,42 @@ use crate::updater;
 enum Page {
     Translator,
     Killfeed,
+    Players,
+    AutoMessage,
     Commands,
     Encryption,
     Settings,
 }
 
 impl Page {
-    const ALL: [Page; 5] =
-        [Page::Translator, Page::Killfeed, Page::Commands, Page::Encryption, Page::Settings];
+    const ALL: [Page; 7] = [
+        Page::Translator,
+        Page::Killfeed,
+        Page::Players,
+        Page::AutoMessage,
+        Page::Commands,
+        Page::Encryption,
+        Page::Settings,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Page::Translator => "Translator",
             Page::Killfeed => "Killfeed",
+            Page::Players => "Players",
+            Page::AutoMessage => "Auto-Message",
             Page::Commands => "Commands",
             Page::Encryption => "Encryption",
             Page::Settings => "Settings",
         }
     }
+}
+
+#[derive(Clone)]
+struct AliasEditor {
+    steam_id: String,
+    player_name: String,
+    text: String,
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -54,6 +72,11 @@ struct SecretsDraft {
 }
 
 pub fn run() -> eframe::Result<()> {
+    // Only one companion per Windows session: a second launch exits and focuses the first.
+    if !crate::instance::acquire() {
+        crate::instance::focus_existing();
+        return Ok(());
+    }
     // Keep the companion app a background citizen so TF2 (foreground game) keeps its CPU/GPU
     // scheduling priority: below-normal process class + Windows EcoQoS.
     crate::sys::tune_process_for_background();
@@ -81,6 +104,10 @@ pub struct App {
     secrets: SecretsDraft,
     show_pw: bool,
     page: Page,
+    /// Players tab: show the manual ignore-list editor (hidden by default; right-click menu works).
+    show_manual_ignore: bool,
+    /// Open custom-alias editor for one player (Players tab right-click menu).
+    alias_editor: Option<AliasEditor>,
     engine: EngineHandle,
     history: Vec<HistoryEntry>,
     hist_index: HashMap<u64, usize>,
@@ -123,6 +150,8 @@ impl App {
             saved_secrets,
             show_pw: false,
             page: Page::Translator,
+            show_manual_ignore: false,
+            alias_editor: None,
             engine,
             history,
             hist_index,
@@ -386,6 +415,9 @@ impl App {
         if self.page == Page::Killfeed && !self.draft.killfeed_tab {
             self.page = Page::Translator;
         }
+        if self.page == Page::Players && !self.draft.ignore_tab {
+            self.page = Page::Translator;
+        }
         let shared = match self.engine.shared.lock() {
             Ok(s) => s.clone(),
             Err(_) => SharedState::default(),
@@ -436,6 +468,9 @@ impl App {
             .show(ctx, |ui| {
                 for page in Page::ALL {
                     if page == Page::Killfeed && !self.draft.killfeed_tab {
+                        continue;
+                    }
+                    if page == Page::Players && !self.draft.ignore_tab {
                         continue;
                     }
                     let selected = self.page == page;
@@ -505,10 +540,13 @@ impl App {
             .show(ctx, |ui| match self.page {
                 Page::Translator => self.page_translator(ui, &shared),
                 Page::Killfeed => self.page_killfeed(ui, &shared),
+                Page::Players => self.page_players(ui, &shared),
+                Page::AutoMessage => self.page_auto_message(ui),
                 Page::Commands => self.page_commands(ui),
                 Page::Encryption => self.page_encryption(ui),
                 Page::Settings => self.page_settings(ui, &shared),
             });
+        self.alias_editor_window(ctx);
 
         // window size persistence + steady repaint for status updates
         let now = Instant::now();
@@ -560,7 +598,7 @@ impl App {
 
         // filters
         ui.horizontal(|ui| {
-            ui.add(TextEdit::singleline(&mut self.search).desired_width(220.0).hint_text("Search…"));
+            dim_edit(ui, TextEdit::singleline(&mut self.search).desired_width(220.0).hint_text("Search…"));
             combo(
                 ui,
                 "filter_channel",
@@ -674,7 +712,8 @@ impl App {
             } else {
                 format!("{} is ON — type your message (stays on for every message)", shared.sticky)
             };
-            let resp = ui.add(
+            let resp = dim_edit(
+                ui,
                 TextEdit::singleline(&mut self.compose)
                     .desired_width(w)
                     .hint_text(hint),
@@ -907,6 +946,552 @@ impl App {
     // Commands
     // =========================================================================================
 
+    fn page_auto_message(&mut self, ui: &mut egui::Ui) {
+        ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            let width = ui.available_width();
+            ui.set_max_width(width);
+
+            section_heading(ui, "AUTO-MESSAGE");
+            ui.add(
+                egui::Label::new(faint(
+                    "Saved messages that are sent automatically every N seconds. For each entry: type the message, tick On, set the interval in seconds (60 = 1 minute), pick the channel, then press Save & apply. Timers start with a full interval after saving and only send while RCON is connected. Add as many entries as you like; each one has its own on/off tick, timer and channel.",
+                ))
+                .wrap(),
+            );
+            ui.add_space(8.0);
+
+            let active = self
+                .draft
+                .auto_messages
+                .iter()
+                .filter(|m| m.enabled && !m.text.trim().is_empty())
+                .count();
+            ui.horizontal(|ui| {
+                if accent_button(ui, "+ Add message").clicked() {
+                    let next_id = self
+                        .draft
+                        .auto_messages
+                        .iter()
+                        .map(|m| m.id)
+                        .max()
+                        .unwrap_or(0)
+                        .saturating_add(1);
+                    self.draft.auto_messages.push(AutoMessage {
+                        id: next_id,
+                        enabled: false,
+                        text: String::new(),
+                        interval_secs: 60,
+                        channel: "public".to_string(),
+                    });
+                }
+                if self.is_dirty() {
+                    if accent_button(ui, "Save & apply").clicked() {
+                        self.apply_settings();
+                    }
+                    ui.label(faint("Unsaved changes"));
+                } else {
+                    ui.label(faint("Saved"));
+                }
+                ui.add_space(8.0);
+                ui.label(faint(format!(
+                    "{} {} · {} active",
+                    self.draft.auto_messages.len(),
+                    if self.draft.auto_messages.len() == 1 { "message" } else { "messages" },
+                    active
+                )));
+            });
+            ui.add_space(8.0);
+
+            if self.draft.auto_messages.is_empty() {
+                ui.add(
+                    egui::Label::new(faint(
+                        "No Auto-Messages yet. Click + Add message, type what to send, tick On, set the seconds and channel, then Save & apply.",
+                    ))
+                    .wrap(),
+                );
+            }
+
+            let stripe = Color32::from_rgb(0x18, 0x1C, 0x22);
+            let stripe_alt = Color32::from_rgb(0x13, 0x16, 0x1B);
+            let mut remove: Option<usize> = None;
+            for (i, m) in self.draft.auto_messages.iter_mut().enumerate() {
+                let frame = egui::Frame::new()
+                    .fill(if i % 2 == 0 { stripe } else { stripe_alt })
+                    .inner_margin(egui::Margin::symmetric(8, 6));
+                frame.show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let is_on = m.enabled;
+                        ui.checkbox(
+                            &mut m.enabled,
+                            RichText::new(if is_on { "On" } else { "Off" })
+                                .strong()
+                                .color(if is_on { OK } else { TEXT_DIM }),
+                        )
+                        .on_hover_text("Tick to send this message on its timer; untick to pause it.");
+                        ui.label(faint("every"));
+                        ui.add(
+                            egui::DragValue::new(&mut m.interval_secs)
+                                .range(1..=86_400)
+                                .speed(1.0)
+                                .suffix(" s"),
+                        )
+                        .on_hover_text("Interval in seconds (e.g. 60 = every 1 minute).");
+                        if m.interval_secs >= 60 {
+                            let mins = m.interval_secs / 60;
+                            let secs = m.interval_secs % 60;
+                            let human = if secs == 0 {
+                                format!("{mins}m")
+                            } else {
+                                format!("{mins}m {secs}s")
+                            };
+                            ui.label(faint(format!("({human})")));
+                        }
+                        egui::ComboBox::from_id_salt(("auto_msg_channel", i, m.id))
+                            .width(96.0)
+                            .selected_text(m.channel.clone())
+                            .show_ui(ui, |ui| {
+                                for c in ["public", "team", "party"] {
+                                    ui.selectable_value(&mut m.channel, c.to_string(), c);
+                                }
+                            });
+                        if ghost_button(ui, "Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                    ui.add_space(4.0);
+                    dim_edit(
+                        ui,
+                        egui::TextEdit::singleline(&mut m.text)
+                            .desired_width(ui.available_width())
+                            .hint_text("Message to send, e.g. join our community server - 1v1 me"),
+                    );
+                });
+                ui.add_space(4.0);
+            }
+            if let Some(i) = remove {
+                self.draft.auto_messages.remove(i);
+            }
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(faint(
+                    "Messages longer than one TF2 chat line are split into plain consecutive chunks (never numbered). Public/team messages use the same rate limiter as every other outgoing line, so very short intervals may queue; party chat is unthrottled. Turn an entry off (or untick On) and Save & apply to pause it — its text and settings stay saved.",
+                ))
+                .wrap(),
+            );
+        });
+    }
+
+    fn page_players(&mut self, ui: &mut egui::Ui, shared: &SharedState) {
+        ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            let width = ui.available_width();
+            ui.set_max_width(width);
+
+            section_heading(ui, "PLAYERS");
+            ui.add(
+                egui::Label::new(faint(
+                    "Everyone in this match. Score, kills, deaths and class come from the live demo's tf_player_manager entity - the same numbers the in-game scoreboard shows (up to ~30 s behind). Ping and connected time come from TF2 status. Click a name for the Steam profile; right-click a player for the menu (Steam links, set custom alias, ignore). The Alias column only shows custom aliases you set yourself - never name history.",
+                ))
+                .wrap(),
+            );
+            ui.add_space(8.0);
+
+            section_heading(ui, &format!("SCOREBOARD ({})", shared.player_rows.len()));
+            if shared.player_rows.is_empty() {
+                ui.add(
+                    egui::Label::new(faint(
+                        "Waiting for the match roster. It fills in from TF2 status and the live demo as soon as you are on a map.",
+                    ))
+                    .wrap(),
+                );
+            } else {
+                // Fluid table: the columns span the full panel width and grow with the window.
+                let gap = 10.0_f32;
+                let pad = 6.0_f32;
+                let show_sid = width >= 1040.0;
+                let n_cols = if show_sid { 9.0 } else { 8.0 };
+                let cells_avail = (width - pad * 2.0).max(380.0);
+                let usable = (cells_avail - gap * (n_cols - 1.0)).max(360.0);
+                let (player_w, alias_w, sid_w, class_w, score_w, kd_w, ping_w, time_w) = if show_sid {
+                    (
+                        usable * 0.28,
+                        usable * 0.14,
+                        usable * 0.14,
+                        usable * 0.09,
+                        usable * 0.08,
+                        usable * 0.06,
+                        usable * 0.065,
+                        usable * 0.085,
+                    )
+                } else {
+                    (
+                        usable * 0.30,
+                        usable * 0.16,
+                        0.0,
+                        usable * 0.11,
+                        usable * 0.10,
+                        usable * 0.07,
+                        usable * 0.09,
+                        usable * 0.10,
+                    )
+                };
+                let head_bg = Color32::from_rgb(0x22, 0x27, 0x30);
+                let stripe = Color32::from_rgb(0x18, 0x1C, 0x22);
+                let stripe_alt = Color32::from_rgb(0x13, 0x16, 0x1B);
+
+                let mut teams: Vec<String> = Vec::new();
+                for row in &shared.player_rows {
+                    if !teams.contains(&row.team) {
+                        teams.push(row.team.clone());
+                    }
+                }
+                for team in teams {
+                    let members: Vec<&crate::engine::PlayerRow> = shared
+                        .player_rows
+                        .iter()
+                        .filter(|r| r.team == team)
+                        .collect();
+                    let (label, col) = match team.as_str() {
+                        "BLU" => ("BLU", TEAM_BLUE),
+                        "RED" => ("RED", TEAM_RED),
+                        "Spectator" => ("SPECTATOR", TEXT_DIM),
+                        _ => ("UNASSIGNED", TEXT_DIM),
+                    };
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(format!("{}  ({})", label, members.len()))
+                            .size(15.0)
+                            .strong()
+                            .color(col),
+                    );
+                    ui.add_space(1.0);
+
+                    // Header row
+                    egui::Frame::new()
+                        .fill(head_bg)
+                        .inner_margin(egui::Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.set_min_width(cells_avail);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                fixed_cell(ui, player_w, 22.0, |ui| ui.label(RichText::new("Player").size(13.0).strong().color(TEXT)));
+                                fixed_cell(ui, alias_w, 22.0, |ui| ui.label(RichText::new("Alias").size(13.0).strong().color(TEXT)));
+                                if show_sid {
+                                    fixed_cell(ui, sid_w, 22.0, |ui| ui.label(RichText::new("SteamID").size(13.0).strong().color(TEXT)));
+                                }
+                                fixed_cell(ui, class_w, 22.0, |ui| ui.label(RichText::new("Class").size(13.0).strong().color(TEXT)));
+                                fixed_cell(ui, score_w, 22.0, |ui| ui.label(RichText::new("Score").size(13.0).strong().color(TEXT)));
+                                fixed_cell(ui, kd_w, 22.0, |ui| ui.label(RichText::new("K").size(13.0).strong().color(TEXT)));
+                                fixed_cell(ui, kd_w, 22.0, |ui| ui.label(RichText::new("D").size(13.0).strong().color(TEXT)));
+                                fixed_cell(ui, ping_w, 22.0, |ui| ui.label(RichText::new("Ping").size(13.0).strong().color(TEXT)));
+                                fixed_cell(ui, time_w, 22.0, |ui| ui.label(RichText::new("Time").size(13.0).strong().color(TEXT)));
+                            });
+                        });
+
+                    for (ri, row) in members.iter().enumerate() {
+                        let ignored = ignore_list_has(&self.draft.ignore_list, row);
+                        let custom_alias = self
+                            .draft
+                            .player_aliases
+                            .get(&row.steam_id)
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                        let has_custom = custom_alias.is_some();
+                        // Player is always their current in-game name. The Alias column is ONLY
+                        // the user-set custom alias (right-click -> Set alias), never automatic
+                        // name history / Steam persona names.
+                        let shown_name = row.name.clone();
+                        let alias_cell = custom_alias.clone();
+                        let mut full_tip = format!("{}  ({})", row.name, row.steam_id);
+                        if let Some(ca) = &custom_alias {
+                            full_tip.push_str(&format!("\ncustom alias: {ca}"));
+                        }
+
+                        let mut action: Option<PlayerAction> = None;
+                        let frame = egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(6, 2))
+                            .fill(if ri % 2 == 0 { stripe } else { stripe_alt });
+                        let row_resp = frame
+                            .show(ui, |ui| {
+                                ui.set_min_width(cells_avail);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    fixed_cell(ui, player_w, 20.0, |ui| {
+                                        let mut name = shown_name.clone();
+                                        if row.is_me {
+                                            name.push_str(" (you)");
+                                        }
+                                        let resp = player_link(ui, &name, if row.is_me { ACCENT } else { TEXT })
+                                            .on_hover_text(format!(
+                                                "Click: Steam profile · Right-click: menu\n{full_tip}"
+                                            ));
+                                        if resp.clicked() {
+                                            if let Some(s64) = crate::engine::steam64_from_steamid3(&row.steam_id) {
+                                                ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
+                                                    "https://steamcommunity.com/profiles/{s64}"
+                                                )));
+                                            }
+                                        }
+                                        resp.context_menu(|ui| {
+                                            if let Some(a) = player_menu(ui, row, ignored, has_custom) {
+                                                action = Some(a);
+                                            }
+                                        });
+                                    });
+                                    fixed_cell(ui, alias_w, 20.0, |ui| {
+                                        if let Some(ca) = &alias_cell {
+                                            let mut shown = ca.clone();
+                                            let maxc = ((alias_w / 7.5) as usize).clamp(8, 30);
+                                            if shown.chars().count() > maxc {
+                                                shown = shown.chars().take(maxc.saturating_sub(1)).collect::<String>() + "...";
+                                            }
+                                            ui.label(RichText::new(shown).color(ACCENT))
+                                                .on_hover_text(ca);
+                                        } else {
+                                            ui.label(faint("—"));
+                                        }
+                                    });
+                                    if show_sid {
+                                        fixed_cell(ui, sid_w, 20.0, |ui| {
+                                            ui.label(theme::mono(row.steam_id.as_str()));
+                                        });
+                                    }
+                                    fixed_cell(ui, class_w, 20.0, |ui| {
+                                        ui.label(if row.class_name.is_empty() {
+                                            faint("—")
+                                        } else {
+                                            RichText::new(&row.class_name).color(TEXT)
+                                        });
+                                    });
+                                    fixed_cell(ui, score_w, 20.0, |ui| {
+                                        ui.label(RichText::new(row.score.to_string()).color(TEXT));
+                                    });
+                                    fixed_cell(ui, kd_w, 20.0, |ui| {
+                                        ui.label(RichText::new(row.kills.to_string()).color(TEXT));
+                                    });
+                                    fixed_cell(ui, kd_w, 20.0, |ui| {
+                                        ui.label(RichText::new(row.deaths.to_string()).color(TEXT));
+                                    });
+                                    fixed_cell(ui, ping_w, 20.0, |ui| {
+                                        ui.label(theme::mono(if row.ping.is_empty() {
+                                            "—".into()
+                                        } else {
+                                            row.ping.clone()
+                                        }));
+                                    });
+                                    fixed_cell(ui, time_w, 20.0, |ui| {
+                                        ui.label(theme::mono(if row.connected.is_empty() {
+                                            "—".into()
+                                        } else {
+                                            row.connected.clone()
+                                        }));
+                                    });
+                                });
+                            })
+                            .response
+                            .interact(egui::Sense::click());
+                        if row_resp.hovered() {
+                            // Row hover highlight: light overlay + thin border so the row under the
+                            // pointer stands out from the alternating row bands.
+                            let r = row_resp.rect;
+                            ui.painter().rect_filled(
+                                r,
+                                egui::CornerRadius::same(2),
+                                Color32::from_rgba_unmultiplied(0x5A, 0x66, 0x7A, 38),
+                            );
+                            ui.painter().rect_stroke(
+                                r,
+                                egui::CornerRadius::same(2),
+                                Stroke::new(1.0, Color32::from_rgb(0x3E, 0x48, 0x58)),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        row_resp.context_menu(|ui| {
+                            if let Some(a) = player_menu(ui, row, ignored, has_custom) {
+                                action = Some(a);
+                            }
+                        });
+                        if let Some(a) = action {
+                            self.handle_player_action(a, row, ui.ctx());
+                        }
+                    }
+                }
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(faint(
+                        "Score/K/D are read from the demo's tf_player_manager entity and match the in-game scoreboard. Assists are not networked per player in TF2, so there is no A column. Ping and Time are live from status.",
+                    ))
+                    .wrap(),
+                );
+            }
+            ui.add_space(8.0);
+            ui.checkbox(&mut self.show_manual_ignore, "Show manual ignore list");
+            ui.add(
+                egui::Label::new(faint(
+                    "Right-click a player to ignore/unignore them, set a custom alias, or open their Steam profile / SteamHistory. Custom aliases are the only thing shown in the Alias column. Tick the box above to edit the ignore list as names or SteamIDs by hand.",
+                ))
+                .wrap(),
+            );
+            if self.show_manual_ignore {
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(6.0);
+                section_heading(ui, "IGNORE LIST");
+                ui.add(
+                    egui::Label::new(faint(
+                        "Applies to auto trash talk (killsay, domination, revenge, group lines) and auto death excuses. One entry per line: player name, or SteamID in U:1:... / SteamID64 / STEAM_0:... form. Matching ignores case, colours and invisible decoration. Lines starting with # are comments; SteamID entries use the names learned from TF2 status.",
+                    ))
+                    .wrap(),
+                );
+                ui.add_space(6.0);
+                dim_edit(
+                    ui,
+                    egui::TextEdit::multiline(&mut self.draft.ignore_list)
+                        .desired_rows(6)
+                        .desired_width(width)
+                        .hint_text("One player name or SteamID per line"),
+                );
+                ui.add_space(4.0);
+                let entries = self
+                    .draft
+                    .ignore_list
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                    .count();
+                ui.horizontal(|ui| {
+                    ui.label(faint(format!(
+                        "{} {} in the list.",
+                        entries,
+                        if entries == 1 { "entry" } else { "entries" }
+                    )));
+                    if self.is_dirty() {
+                        ui.label(faint("Press Apply to save and activate changes."));
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            ui.add(
+                egui::Label::new(faint(
+                    "The Players tab and its ignore list are only active while Settings → PLAYERS TAB → Show the Players tab is ticked (untick to hide this tab and stop ignoring everyone; the list is kept).",
+                ))
+                .wrap(),
+            );
+        });
+    }
+
+    fn handle_player_action(&mut self, action: PlayerAction, row: &crate::engine::PlayerRow, ctx: &egui::Context) {
+        match action {
+            PlayerAction::Steam(id) => {
+                if let Some(s64) = crate::engine::steam64_from_steamid3(&id) {
+                    ctx.open_url(egui::OpenUrl::new_tab(format!(
+                        "https://steamcommunity.com/profiles/{s64}"
+                    )));
+                }
+            }
+            PlayerAction::History(id) => {
+                if let Some(s64) = crate::engine::steam64_from_steamid3(&id) {
+                    ctx.open_url(egui::OpenUrl::new_tab(format!(
+                        "https://steamhistory.net/id/{s64}"
+                    )));
+                }
+            }
+            PlayerAction::SetAlias(id) => {
+                self.alias_editor = Some(AliasEditor {
+                    steam_id: id,
+                    player_name: row.name.clone(),
+                    text: self
+                        .draft
+                        .player_aliases
+                        .get(&row.steam_id)
+                        .cloned()
+                        .unwrap_or_default(),
+                });
+            }
+            PlayerAction::ClearAlias(id) => {
+                self.draft.player_aliases.remove(&id);
+                self.apply_settings();
+                self.flash = Some((format!("Cleared custom alias for {}", row.name), false, Instant::now()));
+            }
+            PlayerAction::ToggleIgnore(id) => {
+                if ignore_list_has(&self.draft.ignore_list, row) {
+                    self.draft.ignore_list = remove_ignore_entries(&self.draft.ignore_list, row);
+                    self.apply_settings();
+                    self.flash = Some((format!("Unignored {}", row.name), false, Instant::now()));
+                } else {
+                    if !self.draft.ignore_list.is_empty() && !self.draft.ignore_list.ends_with('\n') {
+                        self.draft.ignore_list.push('\n');
+                    }
+                    self.draft.ignore_list.push_str(&id);
+                    self.draft.ignore_list.push('\n');
+                    self.apply_settings();
+                    self.flash = Some((format!("Ignored {} - auto lines skipped", row.name), false, Instant::now()));
+                }
+            }
+        }
+    }
+
+    fn alias_editor_window(&mut self, ctx: &egui::Context) {
+        let Some(mut ed) = self.alias_editor.take() else { return };
+        let mut save = false;
+        let mut clear = false;
+        let mut cancel = false;
+        egui::Window::new("Set alias")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(280.0);
+                ui.add(
+                    egui::Label::new(faint(format!(
+                        "Custom alias for {} ({}). Shown in the Alias column; their in-game name stays in the Player column.",
+                        ed.player_name, ed.steam_id
+                    )))
+                    .wrap(),
+                );
+                ui.add_space(6.0);
+                let resp = dim_edit(
+                    ui,
+                    egui::TextEdit::singleline(&mut ed.text)
+                        .desired_width(280.0)
+                        .hint_text("custom alias (empty clears it)"),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    save = true;
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if accent_button(ui, "Save").clicked() {
+                        save = true;
+                    }
+                    if ghost_button(ui, "Clear").clicked() {
+                        clear = true;
+                    }
+                    if ghost_button(ui, "Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if save {
+            let v = ed.text.trim().to_string();
+            if v.is_empty() {
+                self.draft.player_aliases.remove(&ed.steam_id);
+                self.flash = Some((format!("Cleared custom alias for {}", ed.player_name), false, Instant::now()));
+            } else {
+                self.draft.player_aliases.insert(ed.steam_id.clone(), v.clone());
+                self.flash = Some((format!("Alias set for {}: {v}", ed.player_name), false, Instant::now()));
+            }
+            self.apply_settings();
+            self.alias_editor = None;
+        } else if clear {
+            self.draft.player_aliases.remove(&ed.steam_id);
+            self.apply_settings();
+            self.flash = Some((format!("Cleared custom alias for {}", ed.player_name), false, Instant::now()));
+            self.alias_editor = None;
+        } else if !cancel {
+            self.alias_editor = Some(ed);
+        }
+    }
+
     fn page_commands(&mut self, ui: &mut egui::Ui) {
         ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             // Never let a row widen the page past the window - everything wraps or stacks instead.
@@ -945,14 +1530,17 @@ impl App {
                 ("/morse <message>", "Convert to International Morse code and send it publicly"),
                 ("/advance <message>", "Rewrite the message in absurdly advanced, pseudo-intellectual wording (offline rewriter, no AI) and send it publicly - e.g. /advance gg → a consummate manifestation of sportsmanlike conduct"),
                 ("/oldeng <message>", "Rewrite the message in medieval English (thou, art, doth, prithee, gramercy) and send it publicly - e.g. /oldeng hello friend → good morrow, good fellow"),
-                ("/trashtalk", "Auto trash talk: after each kill you get (read from the TF2 killfeed), a trash-talk line is sent to public chat. Quick bursts are grouped: 4+ kills in a row → one group line naming the victims (e.g. \"4 in a row: A, B, C, D. sit down, all of you.\"), 3+ kills with a crit or one-shot in the mix → a crit group line; otherwise one line per kill. DOMINATION: the 4th unanswered kill on the same victim (TF2's own domination rule) posts a domination line instead of the normal one (71 lines, e.g. \"domination on X. that's 4. sit down.\"); killing someone who was dominating you is REVENGE and posts a revenge line (24 lines). Lines are flushed 0.9 s after your last kill and queued, so a chat rate limit only delays them (never drops). /trashtalk toggles it, /trashtalk on | off sets it explicitly; add -team or -party to pick the channel (e.g. /trashtalk-team, /trashtalk-party off)"),
+                ("/trashtalk", "Auto trash talk: after each kill you get (read from the TF2 killfeed), a trash-talk line is sent to public chat. Quick bursts are grouped: 4+ kills in a row → one group line naming the victims (e.g. \"4 in a row: A, B, C, D. sit down, all of you.\"), 3+ kills with a crit or one-shot in the mix → a crit group line; otherwise one line per kill. DOMINATION: the 4th unanswered kill on the same victim (TF2's own domination rule) posts a domination line instead of the normal one (71 lines, e.g. \"domination on X. that's 4. sit down.\"); killing someone who was dominating you is REVENGE and posts a revenge line (24 lines). Lines are sent on the next engine tick (instant, same as death say) and queued, so a chat rate limit only delays them (never drops). /trashtalk toggles it, /trashtalk on | off sets it explicitly; add -team or -party to pick the channel (e.g. /trashtalk-team, /trashtalk-party off)"),
+                ("/trashtalk-faces [on|off]", "Face flag for /trashtalk: after each kill/domination/revenge it sends ONLY a kaomoji face + action word — e.g. \"(⌐■_■) clapped\", \"ಠ_ಠ dominated\", \"(¬‿¬) avenged\" — no victim name, no sentence. ~140 face+word pairs shuffled across kill / headshot / crit / domination / revenge / multikill pools. Enabling it turns plain /trashtalk off, and /trashtalk on turns the faces flag off (confirmations: [Auto Trash Talk Off] / [Auto Trash Talk Faces On]). Channel suffixes work in either order: /trashtalk-faces-party, /trashtalk-party-faces, -team, -public."),
+                ("/deathsay-faces [on|off]", "Face flag for /deathsay: when you die it sends ONLY a kaomoji face + death word — e.g. \"(T_T) died\", \"(x_x) folded\", \"(°ロ°) deleted\" — no killer name, no excuse sentence. Enabling it disables plain /deathsay and vice versa ([Auto Death Excuses Faces On] / [Auto Death Excuses Off]). /deathsay-faces-party etc. work too."),
                 ("/deathsay", "Auto death excuses: when the TF2 killfeed shows YOU died, a creative excuse is posted to public chat — {name} is the killer, {weapon} is what got you (e.g. \"{name}, y-y-you're hacking!\", \"CAN YOU PLEASE KICK {name} HES CHEATING\", \"lag. definitely lag.\"). /deathsay toggles it, /deathsay on | off sets it explicitly; add -team or -party for the channel. 182 built-in lines; custom lines in Settings → Death say → My lines"),
                 ("/decode <morse>", "Decode Morse code and show the text (nothing is sent)"),
                 ("/encrypt <message>", "Encrypt with your shared key and send an ENC1 token. If the token is too long for one TF2 chat line it is split into two or more ENC1 tokens (one chat message each) — every token decrypts on its own"),
                 ("/encrypt-<code> <msg>", "Translate <msg> into that language FIRST, then encrypt the translation and send the ENC1 token. e.g. /encrypt-ru hello → token of «привет». Channel suffix works too: /encrypt-fr-team …"),
                 ("/decrypt <ENC1…>", "Decrypt an ENC1 token and post the text to party chat as [DEC] text (…-team / …-public override)"),
                 ("/languages", "List available language codes"),
-                ("/help", "Show this command reference"),
+                ("/aliases", "List the custom aliases you set in the Players tab (right-click → Set alias) in party chat"),
+                ("/help", "Show this command reference: a compact command list in party chat, plus the full text in the app"),
             ] {
                 ref_row(ui, cmd, desc);
             }
@@ -1026,7 +1614,8 @@ impl App {
         ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             let key_now = self.secrets.encryption_key.trim().to_string();
             label_row(ui, "Shared key", |ui| {
-                ui.add(
+                dim_edit(
+                    ui,
                     TextEdit::singleline(&mut self.secrets.encryption_key)
                         .password(!self.show_pw)
                         .desired_width(260.0)
@@ -1075,14 +1664,14 @@ impl App {
             // ---------- RCON ----------
             section_heading(ui, "TEAM FORTRESS 2 · CLIENT RCON");
             label_row(ui, "RCON address", |ui| {
-                ui.add(TextEdit::singleline(&mut self.draft.rcon_host).desired_width(120.0).hint_text("0.0.0.0"));
+                dim_edit(ui, TextEdit::singleline(&mut self.draft.rcon_host).desired_width(120.0).hint_text("0.0.0.0"));
                 ui.label(faint("port"));
                 ui.add(egui::DragValue::new(&mut self.draft.rcon_port).range(1..=65535).speed(1));
                 ui.label(faint("0.0.0.0 or 127.0.0.1 = this PC"));
             });
             label_row(ui, "RCON password", |ui| {
                 let hint = if self.secrets.rcon_password.is_empty() && self.saved.connection().password_saved { "saved - type to replace" } else { "rcon_password from autoexec.cfg" };
-                ui.add(TextEdit::singleline(&mut self.secrets.rcon_password).password(!self.show_pw).desired_width(200.0).hint_text(hint));
+                dim_edit(ui, TextEdit::singleline(&mut self.secrets.rcon_password).password(!self.show_pw).desired_width(200.0).hint_text(hint));
                 ui.checkbox(&mut self.show_pw, "show");
                 if ghost_button(ui, "Test").clicked() {
                     self.start_rcon_test();
@@ -1099,7 +1688,7 @@ impl App {
             });
             ui.add_space(4.0);
             label_row(ui, "TF2 folder", |ui| {
-                ui.add(TextEdit::singleline(&mut self.draft.tf2_dir).desired_width(260.0));
+                dim_edit(ui, TextEdit::singleline(&mut self.draft.tf2_dir).desired_width(260.0));
                 if ghost_button(ui, "Auto-detect").clicked() {
                     if let Some(dir) = config::detect_tf2_dir() {
                         self.draft.tf2_dir = dir.to_string_lossy().to_string();
@@ -1110,7 +1699,7 @@ impl App {
                 }
             });
             label_row(ui, "console.log", |ui| {
-                ui.add(TextEdit::singleline(&mut self.draft.console_log).desired_width(300.0));
+                dim_edit(ui, TextEdit::singleline(&mut self.draft.console_log).desired_width(300.0));
                 if ghost_button(ui, "Default").clicked() && !self.draft.tf2_dir.trim().is_empty() {
                     self.draft.console_log = std::path::PathBuf::from(self.draft.tf2_dir.trim()).join("tf").join("console.log").to_string_lossy().to_string();
                 }
@@ -1133,6 +1722,14 @@ impl App {
 
             ui.add_space(8.0);
             ui.separator();
+            // ---------- Players tab ----------
+            section_heading(ui, "PLAYERS TAB");
+            ui.checkbox(&mut self.draft.ignore_tab, "Show the Players tab");
+            ui.add(egui::Label::new(faint("Tick to show the Players tab in the left menu and enable its ignore list. Unticking hides the tab and stops ignoring everyone (the list text is kept). Press Apply to keep it after a restart.")).wrap());
+            ui.add(egui::Label::new(faint("The tab holds the ignore list and the live alias list for this match. Auto trash talk (killsay, domination, revenge, group lines) and auto death excuses are skipped for anyone on the ignore list.")).wrap());
+
+            ui.add_space(8.0);
+            ui.separator();
             // ---------- Translation ----------
             section_heading(ui, "TRANSLATION");
             label_row(ui, "Provider", |ui| {
@@ -1150,13 +1747,13 @@ impl App {
                 "deepl" => {
                     label_row(ui, "API key", |ui| {
                         let hint = if self.secrets.deepl_key.is_empty() && self.saved.deepl_key_dpapi.is_some() { "saved - type to replace" } else { "paste your DeepL API key" };
-                        ui.add(TextEdit::singleline(&mut self.secrets.deepl_key).password(true).desired_width(260.0).hint_text(hint));
+                        dim_edit(ui, TextEdit::singleline(&mut self.secrets.deepl_key).password(true).desired_width(260.0).hint_text(hint));
                     });
                     ui.add(egui::Label::new(faint("Free keys end with :fx (api-free host); Pro keys use api.deepl.com")).wrap());
                 }
                 "libretranslate" => {
                     label_row(ui, "API key", |ui| {
-                        ui.add(TextEdit::singleline(&mut self.secrets.libretranslate_key).password(true).desired_width(260.0).hint_text("optional API key (local server usually needs none)"));
+                        dim_edit(ui, TextEdit::singleline(&mut self.secrets.libretranslate_key).password(true).desired_width(260.0).hint_text("optional API key (local server usually needs none)"));
                     });
                 }
                 _ => {}
@@ -1205,7 +1802,14 @@ impl App {
                 ui.checkbox(&mut self.draft.morse_relay, "Relay decoded Morse");
             });
             label_row(ui, "Trash talk", |ui| {
-                ui.checkbox(&mut self.draft.trash_talk, "Auto trash talk after my kills");
+                let tt = ui.checkbox(&mut self.draft.trash_talk, "Auto trash talk after my kills");
+                if tt.changed() && self.draft.trash_talk {
+                    self.draft.faces = false;
+                }
+                let kz = ui.checkbox(&mut self.draft.faces, "Trash talk faces: face + word instead of lines (turns line trash talk off)");
+                if kz.changed() && self.draft.faces {
+                    self.draft.trash_talk = false;
+                }
                 egui::ComboBox::from_id_salt("trash_channel")
                     .width(110.0)
                     .selected_text(self.draft.trash_talk_channel.clone())
@@ -1216,7 +1820,8 @@ impl App {
                     });
             });
             label_row(ui, "My lines", |ui| {
-                ui.add(
+                dim_edit(
+                    ui,
                     egui::TextEdit::multiline(&mut self.draft.trash_talk_custom)
                         .desired_rows(2)
                         .desired_width(380.0)
@@ -1225,12 +1830,19 @@ impl App {
             });
             ui.add(
                 egui::Label::new(faint(
-                    "When the killfeed shows you got a kill, posts a trash-talk line (825 single-kill + 71 domination + 24 revenge lines + 20 group lines). Even kills pick the pool by what happened: headshot lines for real crit-headshots, crit lines for other crits, weapon-specific pools (market gardener, sentry, sticky/pipe, rocket, arrows, backstab knives, pan, sword, scattergun, FaN, flare, ubersaw, ...), then class pools. The 4th unanswered kill on the same victim is a domination (TF2's rule) and posts a domination line instead; killing someone who was dominating you is revenge and posts a revenge line. 4+ quick kills → one group line naming everyone; 3+ with a crit or one-shot → crit group line; otherwise one line per kill. Group thresholds post immediately; single lines flush 0.9 s after your last kill, queued so chat rate limits only delay them. Names are ASCII-folded ('...' instead of ellipsis, other unicode dropped) so non-ASCII chat filters never block the line. Custom lines above replace the pools ({name} = victim). Toggle in game: /trashtalk on | off (add -team / -party for the channel).",
+                    "When the killfeed shows you got a kill, posts a trash-talk line (905 single-kill + 71 domination + 24 revenge lines + 20 group lines). Mutually exclusive with the faces tick (/trashtalk-faces): ticking that sends ONLY a kaomoji face + action word (e.g. (⌐■_■) clapped) instead, and unticks trash talk. Headshots and crits use their specific pools; other kills are shuffled between weapon/class pools, the short classic pool (ez, ez kid, ez noob, ur bad, cry noob, pleb, scrub, bad kid, rekt, pwned, L2P, QQ, gg no re, ...) and the big generic pool - no fixed order. The 4th unanswered kill on the same victim is a domination (TF2's rule) and posts a domination line instead; killing someone who was dominating you is revenge and posts a revenge line. 4+ quick kills → one group line naming everyone; 3+ with a crit or one-shot → crit group line; otherwise one line per kill. Group thresholds post immediately; single lines are sent on the next engine tick (instant, same as death say), queued so chat rate limits only delay them. Names are ASCII-folded ('...' instead of ellipsis, other unicode dropped) so non-ASCII chat filters never block the line. Custom lines above replace the pools ({name} = victim). Toggle in game: /trashtalk on | off, /trashtalk-faces on | off; /deathsay on | off, /deathsay-faces on | off. Enabling a faces flag disables its plain mode and vice versa. Add -team / -party for the channel.",
                 ))
                 .wrap(),
             );
             label_row(ui, "Death say", |ui| {
-                ui.checkbox(&mut self.draft.death_say, "Auto death excuses when I die");
+                let ds = ui.checkbox(&mut self.draft.death_say, "Auto death excuses when I die");
+                if ds.changed() && self.draft.death_say {
+                    self.draft.death_say_faces = false;
+                }
+                let dsf = ui.checkbox(&mut self.draft.death_say_faces, "Death say faces: face + word instead of excuses (turns excuses off)");
+                if dsf.changed() && self.draft.death_say_faces {
+                    self.draft.death_say = false;
+                }
                 egui::ComboBox::from_id_salt("death_say_channel")
                     .width(110.0)
                     .selected_text(self.draft.death_say_channel.clone())
@@ -1241,7 +1853,8 @@ impl App {
                     });
             });
             label_row(ui, "My lines", |ui| {
-                ui.add(
+                dim_edit(
+                    ui,
                     egui::TextEdit::multiline(&mut self.draft.death_say_custom)
                         .desired_rows(2)
                         .desired_width(380.0)
@@ -1353,6 +1966,129 @@ fn crit_color(b: &str) -> Color32 {
 }
 
 const LABEL_W: f32 = 110.0;
+
+/// Whether a roster row is already covered by the ignore-list draft (SteamID in any form or
+/// the current/alias name), used to show IGNORED instead of an Ignore button.
+fn ignore_list_has(list: &str, row: &crate::engine::PlayerRow) -> bool {
+    list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).any(|entry| {
+        if crate::aliases::canonical_steam_id(entry).as_deref() == Some(row.steam_id.as_str()) {
+            return true;
+        }
+        entry.eq_ignore_ascii_case(&row.name)
+            || row.aliases.iter().any(|a| entry.eq_ignore_ascii_case(a))
+    })
+}
+
+#[derive(Clone)]
+enum PlayerAction {
+    Steam(String),
+    History(String),
+    SetAlias(String),
+    ClearAlias(String),
+    ToggleIgnore(String),
+}
+
+
+/// Right-click player menu: Steam links, custom alias, ignore toggle. Draws with the same dark
+/// theme colours as the rest of the app.
+fn player_menu(ui: &mut egui::Ui, row: &crate::engine::PlayerRow, ignored: bool, has_custom: bool) -> Option<PlayerAction> {
+    ui.visuals_mut().override_text_color = Some(TEXT);
+    ui.set_min_width(190.0);
+    ui.label(faint(format!("{}  ·  {}", row.name, row.steam_id)));
+    ui.separator();
+    let mut action = None;
+    let mut item = |ui: &mut egui::Ui, text: &str| -> bool {
+        ui.button(RichText::new(text).color(TEXT)).clicked()
+    };
+    if item(ui, "Open Steam profile") {
+        action = Some(PlayerAction::Steam(row.steam_id.clone()));
+        ui.close_menu();
+    }
+    if item(ui, "Open SteamHistory") {
+        action = Some(PlayerAction::History(row.steam_id.clone()));
+        ui.close_menu();
+    }
+    ui.separator();
+    if item(ui, if has_custom { "Change alias…" } else { "Set alias…" }) {
+        action = Some(PlayerAction::SetAlias(row.steam_id.clone()));
+        ui.close_menu();
+    }
+    if has_custom && item(ui, "Clear custom alias") {
+        action = Some(PlayerAction::ClearAlias(row.steam_id.clone()));
+        ui.close_menu();
+    }
+    ui.separator();
+    if item(ui, if ignored { "Unignore player" } else { "Ignore player" }) {
+        action = Some(PlayerAction::ToggleIgnore(row.steam_id.clone()));
+        ui.close_menu();
+    }
+    action
+}
+
+/// Removes every ignore-list line that covers `row` (SteamID in any form, current name or a
+/// known alias), preserving comments and other entries.
+fn remove_ignore_entries(list: &str, row: &crate::engine::PlayerRow) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for raw in list.lines() {
+        let e = raw.trim();
+        if e.is_empty() || e.starts_with('#') {
+            if !e.is_empty() {
+                kept.push(raw);
+            }
+            continue;
+        }
+        let hit = crate::aliases::canonical_steam_id(e).as_deref() == Some(row.steam_id.as_str())
+            || e.eq_ignore_ascii_case(&row.name)
+            || row.aliases.iter().any(|a| e.eq_ignore_ascii_case(a));
+        if !hit {
+            kept.push(raw);
+        }
+    }
+    kept.join("\n")
+}
+
+/// Player name rendered as a link-on-hover: normal text at rest, blue underlined text plus
+/// a pointing-hand cursor while hovered. Returns the clickable Label response so callers can
+/// open the Steam profile on click and attach the player menu on right-click.
+fn player_link(ui: &mut egui::Ui, text: &str, base: Color32) -> egui::Response {
+    let font_id = egui::TextStyle::Body.resolve(ui.style());
+    let normal = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font_id.clone(), base));
+    let (rect, response) = ui.allocate_exact_size(normal.size(), egui::Sense::click());
+    if response.hovered() {
+        let link = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font_id, BLUE));
+        ui.painter().galley(rect.min, link, BLUE);
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom() - 1.0,
+            Stroke::new(1.0, BLUE),
+        );
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    } else {
+        ui.painter().galley(rect.min, normal, base);
+    }
+    response
+}
+
+/// Text input with a deliberately dim placeholder/hint colour and normal typed-text colour.
+/// egui derives the hint colour from the scope's weak text colour, so the scope overrides that
+/// while the widget itself pins its typed text to TEXT.
+fn dim_edit(ui: &mut egui::Ui, edit: egui::TextEdit<'_>) -> egui::Response {
+    ui.scope(|ui| {
+        ui.visuals_mut().override_text_color = Some(Color32::from_rgb(0x6E, 0x74, 0x7F));
+        ui.add(edit.text_color(TEXT))
+    })
+    .inner
+}
+
+/// Fixed-width, left-aligned table cell. Keeps header labels and row values on the same left
+/// edge in the fluid scoreboard columns.
+fn fixed_cell<R>(ui: &mut egui::Ui, w: f32, h: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(egui::vec2(w, h), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(w);
+        add(ui)
+    })
+    .inner
+}
 
 fn section_heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(2.0);

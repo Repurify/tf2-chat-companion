@@ -17,6 +17,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::aliases::AliasBook;
 use crate::chat::{self, Channel};
 use crate::commands::{self, Command};
 use crate::config::{self, AppConfig};
@@ -91,7 +92,35 @@ pub struct QueueView {
     pub preview: String,
 }
 
-#[derive(Debug, Clone, Default)]
+/// One player in the current match, shown on the Players tab scoreboard and used by
+/// `/aliases`. Built from RCON `status` (name/ping/connected) and the live demo's userinfo
+/// + kill events (class/team/K/D/A + in-match aliases).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlayerRow {
+    pub steam_id: String,
+    pub name: String,
+    pub aliases: Vec<String>,
+    pub team: String,
+    pub class_name: String,
+    pub kills: u32,
+    pub deaths: u32,
+    pub score: u32,
+    pub assists: u32,
+    pub ping: String,
+    pub connected: String,
+    pub is_me: bool,
+}
+
+/// One `status` player row as parsed from an RCON reply or console.log lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct StatusEntry {
+    sid: String,
+    name: String,
+    connected: String,
+    ping: String,
+}
+
+#[derive(Clone, Default)]
 pub struct SharedState {
     pub tf2_running: bool,
     pub rcon_connected: bool,
@@ -118,8 +147,10 @@ pub struct SharedState {
     /// Instant console.log killfeed rows (newest first) shown while the demo buffer flushes.
     pub console_kills: Vec<crate::livefeed::ConsoleKill>,
     /// Demo kills flushed by the watcher whose assist/exact flags feed the live domination
-    /// tracker (drained by the engine each tick).
+    /// tracker (assists are not in the console killfeed).
     pub demo_dom_sync: Vec<crate::livefeed::DemoDomSync>,
+    /// Players in the current match with a known alias, for the Players tab and `/aliases`.
+    pub player_rows: Vec<PlayerRow>,
 }
 
 /// Player-name comparison that ignores case and zero-width/bidi decorations. Some TF2 names
@@ -148,6 +179,66 @@ fn norm_name(s: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+fn team_label(team: u8) -> String {
+    match team {
+        2 => "RED".to_string(),
+        3 => "BLU".to_string(),
+        1 => "Spectator".to_string(),
+        _ => String::new(),
+    }
+}
+
+fn team_rank(team: &str) -> u8 {
+    match team {
+        "BLU" => 0,
+        "RED" => 1,
+        "Spectator" => 2,
+        _ => 3,
+    }
+}
+
+fn steamid3_account(sid: &str) -> Option<u64> {
+    crate::aliases::canonical_steam_id(sid)?.strip_prefix("U:1:")?.parse().ok()
+}
+
+/// Parses an ignore-list entry that is a SteamID (U:1:…, SteamID64, STEAM_0:Y:Z) into its
+/// 32-bit account id. Plain player names return None and are matched by name instead.
+fn ignore_entry_account(entry: &str) -> Option<u64> {
+    let canon = crate::aliases::canonical_steam_id(entry)?;
+    canon.strip_prefix("U:1:")?.parse().ok()
+}
+
+/// True when `target` (a killfeed/own-chat player name) is covered by the ignore list.
+/// Entries are one per line: player names or SteamID forms. SteamID entries resolve through
+/// `names` (SteamID3 → persona name learned from status/Steam lookups). Lines starting with
+/// `#` are comments.
+pub(crate) fn ignore_list_matches(
+    list: &str,
+    target: &str,
+    names: &HashMap<String, String>,
+) -> bool {
+    let target = target.trim();
+    if target.is_empty() {
+        return false;
+    }
+    for raw in list.lines() {
+        let entry = raw.trim();
+        if entry.is_empty() || entry.starts_with('#') {
+            continue;
+        }
+        if let Some(acct) = ignore_entry_account(entry) {
+            if names.iter().any(|(sid, name)| {
+                steamid3_account(sid) == Some(acct) && same_player_name(name, target)
+            }) {
+                return true;
+            }
+        } else if same_player_name(entry, target) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Compare two player names tolerating zero-width decoration and channel-spoof tags such as
@@ -259,6 +350,12 @@ struct PendingKill {
     /// Kill was a crit/headshot with a headshot-capable weapon (sniper rifle, The Classic,
     /// huntsman, ambassador) - only these get the headshot-specific trash-talk lines.
     headshot: bool,
+}
+
+/// Per-entry timer for the Auto-Message tab.
+struct AutoMsgRuntime {
+    next: Instant,
+    interval_secs: u64,
 }
 
 struct RateLimiter {
@@ -398,6 +495,9 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         cfg.console_log_path().parent().map(|p| p.to_path_buf()).unwrap_or_default(),
     ));
     crate::livefeed::spawn_watcher(live_dir.clone(), shared.clone());
+    let names0 = load_names();
+    let aliases0 = AliasBook::load(&names0);
+    aliases0.save();
     let engine = Engine {
         cfg: cfg.clone(),
         shared: shared.clone(),
@@ -430,7 +530,14 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         live_dir,
         last_log_activity: Instant::now(),
         last_log_cvar_at: Instant::now() - Duration::from_secs(60),
-        names: load_names(),
+        names: names0,
+        aliases: aliases0,
+        status_sids: HashSet::new(),
+        status_rows: Vec::new(),
+        alias_announced: HashSet::new(),
+        alias_join_announce_pending: false,
+        console_status_buf: String::new(),
+        console_status_last: Instant::now() - Duration::from_secs(60),
         name_failed: HashSet::new(),
         pending_names: Vec::new(),
         name_lookups_inflight: HashSet::new(),
@@ -438,6 +545,7 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         trash_talk_seq: 0,
         trash_burst: Vec::new(),
         trash_burst_last: Instant::now() - Duration::from_secs(60),
+        auto_msg_runtime: HashMap::new(),
         death_say_seq: 0,
         death_say_last: Instant::now() - Duration::from_secs(60),
         own_steam_id: None,
@@ -460,6 +568,8 @@ pub fn spawn(cfg: AppConfig) -> EngineHandle {
         all_dom: DomTracker::default(),
         dom_talk_seq: 0,
         revenge_seq: 0,
+        last_dom_announce: None,
+        last_rev_announce: None,
     };
     let _ = std::thread::Builder::new().name("engine".into()).spawn(move || {
         crate::sys::lower_current_thread_priority();
@@ -580,24 +690,47 @@ pub fn build_say_command(channel: Channel, text: &str, use_quotes: bool) -> Stri
 /// Parses the RCON `status` player list lines:
 ///   `#    123 "Player Name"     [U:1:123456]    09:51   130   0 active`
 pub fn parse_status_players(body: &str) -> Vec<(String, String)> {
+    parse_status_entries(body)
+        .into_iter()
+        .map(|r| (r.sid, r.name))
+        .collect()
+}
+
+/// Parses RCON `status` / console.log status player rows:
+///   `#    218 "Player Name"  [U:1:123456]  02:41  53  0 active`
+/// Returns the SteamID3, cleaned name, connected time and ping for each player row.
+fn parse_status_entries(body: &str) -> Vec<StatusEntry> {
     let mut out = Vec::new();
     for line in body.lines() {
-        let line = line.trim_start();
-        if !line.starts_with('#') {
+        let l = line.trim();
+        let Some(rest) = l.strip_prefix('#') else { continue };
+        let rest = rest.trim_start();
+        let Some(q1) = rest.find('"') else { continue };
+        let userid = rest[..q1].trim();
+        if userid.is_empty() || !userid.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
-        let Some(q1) = line.find('"') else { continue };
-        let rest = &line[q1 + 1..];
-        let Some(q2) = rest.find('"') else { continue };
-        let name = rest[..q2].trim();
-        let after = &rest[q2 + 1..];
+        let after_q = &rest[q1 + 1..];
+        let Some(q2) = after_q.find('"') else { continue };
+        let name = after_q[..q2].trim();
+        if name.is_empty() {
+            continue;
+        }
+        let after = &after_q[q2 + 1..];
         let Some(b1) = after.find("[U:1:") else { continue };
         let after2 = &after[b1 + 5..];
         let Some(b2) = after2.find(']') else { continue };
         let account = &after2[..b2];
-        if !account.is_empty() && account.chars().all(|c| c.is_ascii_digit()) && !name.is_empty() {
-            out.push((format!("U:1:{}", account), name.to_string()));
+        if account.is_empty() || !account.chars().all(|c| c.is_ascii_digit()) {
+            continue;
         }
+        let tail: Vec<&str> = after2[b2 + 1..].split_whitespace().collect();
+        out.push(StatusEntry {
+            sid: format!("U:1:{account}"),
+            name: name.to_string(),
+            connected: tail.first().copied().unwrap_or("").to_string(),
+            ping: tail.get(1).copied().unwrap_or("").to_string(),
+        });
     }
     out
 }
@@ -731,6 +864,23 @@ struct Engine {
     last_log_cvar_at: Instant,
     /// SteamID3 ("U:1:...") → persona name cache for party chat lines.
     names: HashMap<String, String>,
+    /// SteamID → every observed name, for the Players tab aliases and `/aliases`.
+    aliases: AliasBook,
+    /// SteamIDs of the players in the latest RCON `status` reply (current match set).
+    status_sids: HashSet<String>,
+    /// Latest `status` player rows (name, connected time, ping) for the Players scoreboard.
+    status_rows: Vec<StatusEntry>,
+    /// Custom-alias SteamIDs already announced in party chat for the current roster (so each
+    /// player is announced once per join, not again on every status poll).
+    alias_announced: HashSet<String>,
+    /// True after a map/server connect reset, so the first full roster sends one summary of
+    /// custom aliases already on the server.
+    alias_join_announce_pending: bool,
+    /// Console `status` block being accumulated line by line (client prints it to console.log;
+    /// the RCON `status` reply is empty on current builds). Flushed to `apply_status` when the
+    /// block ends or after a short idle.
+    console_status_buf: String,
+    console_status_last: Instant,
     /// SteamIDs whose lookup failed (do not retry every message).
     name_failed: HashSet<String>,
     /// Party chat messages waiting for their SteamID → name lookup.
@@ -743,6 +893,8 @@ struct Engine {
     trash_talk_seq: u64,
     trash_burst: Vec<PendingKill>,
     trash_burst_last: Instant,
+    /// Auto-Message tab timers keyed by AutoMessage.id.
+    auto_msg_runtime: HashMap<u64, AutoMsgRuntime>,
     /// Auto death excuses: rotation counter and last-sent time (killfeed).
     death_say_seq: u64,
     death_say_last: Instant,
@@ -773,6 +925,10 @@ struct Engine {
     /// Rotation counters for the domination / revenge trash-talk pools.
     dom_talk_seq: u64,
     revenge_seq: u64,
+    /// Last sent domination/revenge trash-talk line (victim name, when) — keeps the killfeed
+    /// prediction and the demo assist/exact sync from posting the same line twice.
+    last_dom_announce: Option<(String, Instant)>,
+    last_rev_announce: Option<(String, Instant)>,
 }
 
 impl Engine {
@@ -953,9 +1109,17 @@ impl Engine {
 
     // ---- configuration -----------------------------------------------------------------
 
-    fn apply_config(&mut self, new_cfg: AppConfig) {
+    fn apply_config(&mut self, mut new_cfg: AppConfig) {
         let old = self.cfg.clone();
         let old_path = old.console_log_path();
+        // /faces and /trashtalk are mutually exclusive; if both arrive from a config file or
+        // an old UI draft, face-only mode wins.
+        if new_cfg.faces && new_cfg.trash_talk {
+            new_cfg.trash_talk = false;
+        }
+        if new_cfg.death_say_faces && new_cfg.death_say {
+            new_cfg.death_say = false;
+        }
         self.cfg = new_cfg;
         if let Ok(mut d) = self.live_dir.lock() {
             *d = self.cfg.console_log_path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -1483,12 +1647,56 @@ impl Engine {
     }
 
     fn tick(&mut self) {
+        // End of a console status block: flush it after a short idle.
+        if !self.console_status_buf.is_empty()
+            && self.console_status_last.elapsed() >= Duration::from_millis(150)
+        {
+            let buf = std::mem::take(&mut self.console_status_buf);
+            self.apply_status(&buf);
+        }
         // Demo-flushed kills feed assists + exact flags into the all-player domination tracker
         // (the console killfeed has no assister field, so assists arrive with the demo flush).
-        let dom_sync: Vec<crate::livefeed::DemoDomSync> = match self.shared.lock() {
-            Ok(mut s) => std::mem::take(&mut s.demo_dom_sync),
-            Err(p) => std::mem::take(&mut p.into_inner().demo_dom_sync),
+        // The same flush carries the demo's userinfo players, whose names feed the alias book.
+        // Console kills newer than the demo's newest kill are overlaid on the scoreboard so
+        // K/D/Score tick live instead of waiting for the demo buffer.
+        let (dom_sync, demo_players, pending_kills) = match self.shared.lock() {
+            Ok(mut s) => {
+                let n = crate::livefeed::pending_console_kills(&s.live_feed.kills, &s.console_kills);
+                let pending: Vec<crate::livefeed::ConsoleKill> =
+                    s.console_kills.iter().take(n).cloned().collect();
+                (
+                    std::mem::take(&mut s.demo_dom_sync),
+                    s.live_feed.players.clone(),
+                    pending,
+                )
+            }
+            Err(p) => {
+                let mut s = p.into_inner();
+                let n = crate::livefeed::pending_console_kills(&s.live_feed.kills, &s.console_kills);
+                let pending: Vec<crate::livefeed::ConsoleKill> =
+                    s.console_kills.iter().take(n).cloned().collect();
+                (
+                    std::mem::take(&mut s.demo_dom_sync),
+                    s.live_feed.players.clone(),
+                    pending,
+                )
+            }
         };
+        let mut alias_changed = false;
+        for dp in &demo_players {
+            if dp.steam_id.trim().is_empty() {
+                continue;
+            }
+            for name in dp.aliases.iter().chain(std::iter::once(&dp.name)) {
+                if self.aliases.observe(&dp.steam_id, name) {
+                    alias_changed = true;
+                }
+            }
+        }
+        if alias_changed {
+            self.aliases.save();
+        }
+        self.refresh_player_rows(&demo_players, &pending_kills);
         let me = crate::livefeed::clean_name(&self.own_name);
         for d in dom_sync {
             if d.flags & crate::livefeed::FLAG_FEIGN_DEATH != 0 {
@@ -1569,7 +1777,7 @@ impl Engine {
                 let _ = id;
             }
         }
-        if self.rcon_state == RconState::Connected && now.duration_since(self.last_status_query) > Duration::from_secs(25) {
+        if self.rcon_state == RconState::Connected && now.duration_since(self.last_status_query) > Duration::from_secs(5) {
             self.request_status(1000);
         }
         // Refresh our own name regularly so in-game renames are picked up without a restart.
@@ -1578,7 +1786,7 @@ impl Engine {
             && now.duration_since(self.last_name_query) > Duration::from_secs(20)
         {
             self.last_name_query = now;
-            if let Ok(mut c) = self.rcon.lock() {
+            if let Ok(c) = self.rcon.lock() {
                 if let Ok(id) = c.send("name") {
                     self.name_query_id = Some(id);
                 }
@@ -1596,6 +1804,7 @@ impl Engine {
         }
         self.expire_groups(now);
         self.flush_trash_burst(now, false);
+        self.pump_auto_messages(now);
         self.pump_send(now);
     }
 
@@ -1652,6 +1861,12 @@ impl Engine {
             // New map = fresh match state: drop tracked domination relations.
             self.dom.reset();
             self.all_dom.reset();
+            self.status_sids.clear();
+            self.status_rows.clear();
+            self.alias_announced.clear();
+            self.alias_join_announce_pending = true;
+            self.last_dom_announce = None;
+            self.last_rev_announce = None;
             if let Ok(mut s) = self.shared.lock() {
                 s.console_kills.clear();
             }
@@ -1677,7 +1892,19 @@ impl Engine {
         let status_line = chat::strip_timestamp_prefix(line).unwrap_or(line);
         let trimmed_line = status_line.trim_start();
         if trimmed_line.starts_with('#') && trimmed_line.contains("[U:1:") {
-            self.apply_status(trimmed_line);
+            // Accumulate the whole status block; applying a single line would overwrite the
+            // roster with just that one player (the block is printed atomically by TF2).
+            if self.console_status_last.elapsed() > Duration::from_secs(2) {
+                self.console_status_buf.clear();
+            }
+            self.console_status_buf.push_str(trimmed_line);
+            self.console_status_buf.push('\n');
+            self.console_status_last = Instant::now();
+            return;
+        }
+        if !self.console_status_buf.is_empty() {
+            let buf = std::mem::take(&mut self.console_status_buf);
+            self.apply_status(&buf);
         }
         if let Some(m) = chat::parse_chat_line(line) {
             self.on_chat(m);
@@ -1735,12 +1962,26 @@ impl Engine {
     }
 
     fn apply_status(&mut self, buf: &str) {
-        let players = parse_status_players(buf);
-        if players.is_empty() {
+        let status_rows = parse_status_entries(buf);
+        if status_rows.is_empty() {
             return;
         }
+        self.status_rows = status_rows.clone();
+        let players: Vec<(String, String)> = status_rows
+            .iter()
+            .map(|r| (r.sid.clone(), r.name.clone()))
+            .collect();
+        let previous_sids = std::mem::take(&mut self.status_sids);
         let mut changed = false;
+        let mut alias_changed = false;
+        self.status_sids.clear();
         for (sid, name) in &players {
+            if let Some(c) = crate::aliases::canonical_steam_id(sid) {
+                self.status_sids.insert(c);
+            }
+            if self.aliases.observe(sid, name) {
+                alias_changed = true;
+            }
             if self.names.get(sid).map(|n| n != name).unwrap_or(true) {
                 self.names.insert(sid.clone(), name.clone());
                 changed = true;
@@ -1748,6 +1989,87 @@ impl Engine {
         }
         if changed {
             save_names(&self.names);
+        }
+        if alias_changed {
+            self.aliases.save();
+        }
+        // Party-chat alias notices: ONLY custom aliases set in the Players tab, and each player
+        // is announced at most once per join. On connecting to a server, the first full roster
+        // sends a single summary line; afterwards only players who newly connect are announced.
+        let current_sids: HashSet<String> = self.status_sids.clone();
+        self.alias_announced.retain(|sid| current_sids.contains(sid));
+        if self.cfg.alias_join_announce {
+            if previous_sids.is_empty() {
+                if self.alias_join_announce_pending {
+                    let mut parts: Vec<String> = Vec::new();
+                    for (sid, name) in &players {
+                        let Some(canon) = crate::aliases::canonical_steam_id(sid) else { continue };
+                        let Some(ca) = self
+                            .cfg
+                            .player_aliases
+                            .get(&canon)
+                            .map(|x| x.trim().to_string())
+                            .filter(|x| !x.is_empty())
+                        else {
+                            continue;
+                        };
+                        let clean = crate::livefeed::clean_name(name);
+                        parts.push(format!("{clean} = {ca}"));
+                        self.alias_announced.insert(canon);
+                    }
+                    self.alias_join_announce_pending = false;
+                    if !parts.is_empty() {
+                        let mut line = format!("[Aliases] In server: {}", parts.join(", "));
+                        if line.chars().count() > 120 {
+                            line = line.chars().take(117).collect::<String>() + "...";
+                        }
+                        self.dbg(&format!("alias connect summary: {line}"));
+                        self.send_plain_message(&line, Channel::Party);
+                    }
+                } else {
+                    // App started mid-match: remember current custom-aliased players without
+                    // announcing, so only future joiners trigger a notice.
+                    for (sid, _) in &players {
+                        if let Some(canon) = crate::aliases::canonical_steam_id(sid) {
+                            if self
+                                .cfg
+                                .player_aliases
+                                .get(&canon)
+                                .map(|x| !x.trim().is_empty())
+                                .unwrap_or(false)
+                            {
+                                self.alias_announced.insert(canon);
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (sid, name) in &players {
+                    let Some(canon) = crate::aliases::canonical_steam_id(sid) else { continue };
+                    if previous_sids.contains(&canon) || self.alias_announced.contains(&canon) {
+                        continue;
+                    }
+                    let Some(ca) = self
+                        .cfg
+                        .player_aliases
+                        .get(&canon)
+                        .map(|x| x.trim().to_string())
+                        .filter(|x| !x.is_empty())
+                    else {
+                        continue;
+                    };
+                    let clean = crate::livefeed::clean_name(name);
+                    let mut line = format!("[Aliases] '{clean}' connected - alias: {ca}");
+                    if line.chars().count() > 120 {
+                        line = line.chars().take(117).collect::<String>() + "...";
+                    }
+                    self.dbg(&format!("alias join notice: {line}"));
+                    self.send_plain_message(&line, Channel::Party);
+                    self.alias_announced.insert(canon);
+                }
+            }
+        } else {
+            self.alias_join_announce_pending = false;
         }
         // Own identity: the RCON `name` reply gives our current name; the status player list
         // (RCON reply body or the console.log lines it prints) ties that name to our SteamID and
@@ -1802,8 +2124,11 @@ impl Engine {
                 {
                     self.own_steam_id = Some(steam_id.clone());
                 }
-                self.names.insert(steam_id.clone(), n);
+                self.names.insert(steam_id.clone(), n.clone());
                 save_names(&self.names);
+                if self.aliases.observe(&steam_id, &n) {
+                    self.aliases.save();
+                }
             }
             None => {
                 self.name_failed.insert(steam_id.clone());
@@ -1897,9 +2222,16 @@ impl Engine {
                 let reply_delay = Duration::from_millis(self.cfg.min_interval_ms.max(1000) + 150);
                 self.next_send_at = self.next_send_at.max(Instant::now() + reply_delay);
             }
-            let trimmed = m.text.trim();
-            if self.cfg.allow_chat_commands && trimmed.starts_with('/') {
-                match commands::parse(trimmed) {
+            let trimmed = m.text.trim().to_string();
+            // Own chat accepts both `/cmd` and `!cmd` (the `!` form is what other TF2 chat
+            // companions use); only recognised commands execute.
+            let cmd_text = if let Some(rest) = trimmed.strip_prefix('!') {
+                format!("/{rest}")
+            } else {
+                trimmed.clone()
+            };
+            if self.cfg.allow_chat_commands && (trimmed.starts_with('/') || trimmed.starts_with('!')) {
+                match commands::parse(&cmd_text) {
                     Command::Lang { .. }
                     | Command::Detect { .. }
                     | Command::Morse { .. }
@@ -1908,22 +2240,25 @@ impl Engine {
                     | Command::EncryptLang { .. }
                     | Command::Decrypt { .. }
                     | Command::Languages { .. }
+                    | Command::Aliases { .. }
                     | Command::Advance { .. }
                     | Command::OldEng { .. }
                     | Command::TrashTalk { .. }
+                    | Command::TrashTalkFaces { .. }
                     | Command::DeathSay { .. }
+                    | Command::DeathSayFaces { .. }
                     | Command::Help => {
                         self.dbg(&format!("chat command from own player in {} chat: {}", m.channel.as_str(), trimmed));
-                        self.on_user_input(trimmed);
+                        self.on_user_input(&cmd_text);
                     }
                     _ => {
                         self.dbg("skipped own chat message starting with / (not a supported command)");
                     }
                 }
-            } else if let Some(spec) = if self.cfg.allow_chat_commands { commands::parse_sticky(trimmed) } else { None } {
+            } else if let Some(spec) = if self.cfg.allow_chat_commands { commands::parse_sticky(&trimmed) } else { None } {
                 self.dbg(&format!("sticky toggle from own player in {} chat: {}", m.channel.as_str(), trimmed));
                 self.handle_sticky_toggle(spec);
-            } else if self.apply_sticky(trimmed) {
+            } else if self.apply_sticky(&trimmed) {
                 self.dbg(&format!("sticky mode applied to own chat message in {} chat", m.channel.as_str()));
             } else {
                 self.dbg("skipped message from own player");
@@ -2580,12 +2915,24 @@ impl Engine {
                 self.set_notice(format!("Medieval → {}: {}", ch.label(), preview_of(&out_text, 80)), false);
             }
             Command::TrashTalk { on, channel } => {
-                let now_on = on.unwrap_or(!self.cfg.trash_talk);
+                // Bare /trashtalk: if ANY kill-chat variant (plain or faces) is on, turn the
+                // active one off. Only when both are off does it turn plain trash talk on.
+                let now_on = on.unwrap_or(!(self.cfg.trash_talk || self.cfg.faces));
                 self.set_trashtalk(now_on, channel);
             }
+            Command::TrashTalkFaces { on, channel } => {
+                let now_on = on.unwrap_or(!self.cfg.faces);
+                self.set_trashtalk_faces(now_on, channel);
+            }
             Command::DeathSay { on, channel } => {
-                let now_on = on.unwrap_or(!self.cfg.death_say);
+                // Same toggle rule as /trashtalk: bare /deathsay disables whichever death-say
+                // variant (plain or faces) is active; only enables plain when both are off.
+                let now_on = on.unwrap_or(!(self.cfg.death_say || self.cfg.death_say_faces));
                 self.set_death_say(now_on, channel);
+            }
+            Command::DeathSayFaces { on, channel } => {
+                let now_on = on.unwrap_or(!self.cfg.death_say_faces);
+                self.set_death_say_faces(now_on, channel);
             }
             Command::Decode { text } => match morse::decode(&text) {
                 Ok(decoded) => {
@@ -2697,8 +3044,57 @@ impl Engine {
                     .unwrap_or(Channel::Party);
                 self.send_plain_message(&text, ch);
             }
+            Command::Aliases { channel } => {
+                let ch = channel
+                    .as_deref()
+                    .and_then(Channel::from_str)
+                    .unwrap_or(Channel::Party);
+                // Custom aliases only (right-click -> Set alias). Automatic alias history is not
+                // an alias and is never listed or announced.
+                let mut lines: Vec<String> = Vec::new();
+                for (sid, alias) in &self.cfg.player_aliases {
+                    let alias = alias.trim();
+                    if alias.is_empty() {
+                        continue;
+                    }
+                    let name = self
+                        .status_rows
+                        .iter()
+                        .find(|r| {
+                            crate::aliases::canonical_steam_id(&r.sid).as_deref() == Some(sid.as_str())
+                        })
+                        .map(|r| crate::livefeed::clean_name(&r.name))
+                        .or_else(|| self.names.get(sid).cloned())
+                        .unwrap_or_else(|| sid.clone());
+                    lines.push(format!("[Aliases] '{name}': {alias}"));
+                }
+                if lines.is_empty() {
+                    self.set_notice("Aliases: no custom aliases set", false);
+                    self.send_plain_message("[Aliases] none set", ch);
+                } else {
+                    self.set_notice(format!("Aliases: {} custom alias(es) set", lines.len()), false);
+                    let shown = lines.len().min(6);
+                    for mut line in lines.into_iter().take(shown) {
+                        if line.chars().count() > 118 {
+                            line = line.chars().take(115).collect::<String>() + "...";
+                        }
+                        self.send_plain_message(&line, ch);
+                    }
+                    if self.cfg.player_aliases.len() > shown {
+                        self.send_plain_message(
+                            &format!(
+                                "[Aliases] +{} more - see the Players tab",
+                                self.cfg.player_aliases.len() - shown
+                            ),
+                            ch,
+                        );
+                    }
+                }
+            }
             Command::Help => {
-                self.chat_confirm("Help: see the Commands page in the app", None);
+                for line in commands::chat_help_lines() {
+                    self.send_plain_message(line, Channel::Party);
+                }
                 self.set_notice(commands::help_text(), false);
             }
             Command::Unknown { name } => {
@@ -2848,9 +3244,20 @@ impl Engine {
         }
     }
 
-    /// Turns auto trash talk on/off (and optionally switches its channel).
+    /// Turns plain auto trash talk on/off (and optionally switches its channel). Enabling plain
+    /// trash talk disables the `/trashtalk-faces` flag mode so the two never run together.
     fn set_trashtalk(&mut self, on: bool, channel: Option<String>) {
-        self.cfg.trash_talk = on;
+        let faces_was_on = self.cfg.faces;
+        if on {
+            self.cfg.trash_talk = true;
+            self.cfg.faces = false;
+        } else {
+            self.cfg.trash_talk = false;
+            if faces_was_on {
+                // /trashtalk off turns kill chat fully off, including a faces flag.
+                self.cfg.faces = false;
+            }
+        }
         let confirm_ch = channel.clone();
         if let Some(c) = channel {
             if let Some(ch) = Channel::from_str(&c) {
@@ -2863,23 +3270,123 @@ impl Engine {
                 format!("Trash talk ON - after every kill you get, a short line is sent to {}. Type /trashtalk off to stop.", ch.label()),
                 false,
             );
+            if faces_was_on {
+                self.dbg("trash talk faces OFF (replaced by plain trash talk)");
+                self.chat_confirm("Auto Trash Talk Faces Off", confirm_ch.as_deref());
+            }
         } else {
             self.set_notice("Trash talk OFF", false);
+            if faces_was_on {
+                self.chat_confirm("Auto Trash Talk Faces Off", confirm_ch.as_deref());
+                self.dbg(&format!("trash talk faces OFF -> {}", ch.as_str()));
+                return;
+            }
         }
         self.dbg(&format!("trash talk {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
         self.chat_confirm(if on { "Auto Trash Talk On" } else { "Auto Trash Talk Off" }, confirm_ch.as_deref());
     }
 
-    /// Flushes the pending trash-talk burst quickly: ~0.9 s after the last kill (or at once
-    /// when the burst hits a group threshold). 4+ kills in the burst -> one group line naming
-    /// the victims; 3+ kills where at least one was a crit / one-shot -> a crit group line;
-    /// otherwise one line per kill. Messages go into the normal send queue, so a chat rate
-    /// limit only delays them (the queue retries every tick until the limiter allows it).
+    /// Turns the `/trashtalk-faces` flag mode on/off. Enabling it turns plain `/trashtalk` off;
+    /// a kill then posts only a kaomoji face + action word (never a sentence).
+    fn set_trashtalk_faces(&mut self, on: bool, channel: Option<String>) {
+        let trash_was_on = self.cfg.trash_talk;
+        if on {
+            self.cfg.trash_talk = false;
+            self.cfg.faces = true;
+        } else {
+            self.cfg.faces = false;
+        }
+        let confirm_ch = channel.clone();
+        if let Some(c) = channel {
+            if let Some(ch) = Channel::from_str(&c) {
+                self.cfg.trash_talk_channel = ch.as_str().to_string();
+            }
+        }
+        let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+        if on {
+            self.set_notice(
+                format!("Trash talk faces ON - after every kill you get, a face + action word is sent to {}. Type /trashtalk-faces off to stop.", ch.label()),
+                false,
+            );
+            if trash_was_on {
+                self.dbg("trash talk OFF (replaced by faces flag)");
+                self.chat_confirm("Auto Trash Talk Off", confirm_ch.as_deref());
+            }
+        } else {
+            self.set_notice("Trash talk faces OFF", false);
+        }
+        self.dbg(&format!("trash talk faces {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
+        self.chat_confirm(if on { "Auto Trash Talk Faces On" } else { "Auto Trash Talk Faces Off" }, confirm_ch.as_deref());
+    }
+
+    /// True when either kill-chat mode is active.
+    fn kill_chat_active(&self) -> bool {
+        self.cfg.trash_talk || self.cfg.faces
+    }
+
+    /// Periodic Auto-Message entries: each enabled row with text and interval >= 1 s sends
+    /// its message to its selected channel every interval. Timers are keyed by entry id so
+    /// editing text/channel doesn't reset the countdown; changing the interval or toggling the
+    /// row off/on restarts it with a full interval. Sends only while RCON is connected, so a
+    /// message due while TF2 is closed is skipped instead of piling up in the queue.
+    fn pump_auto_messages(&mut self, now: Instant) {
+        let msgs = self.cfg.auto_messages.clone();
+        let active: HashSet<u64> = msgs
+            .iter()
+            .filter(|m| m.enabled && !m.text.trim().is_empty() && m.interval_secs > 0)
+            .map(|m| m.id)
+            .collect();
+        self.auto_msg_runtime.retain(|id, _| active.contains(id));
+        for m in msgs {
+            if !m.enabled || m.text.trim().is_empty() || m.interval_secs == 0 {
+                continue;
+            }
+            let interval_secs = m.interval_secs.max(1);
+            let interval = Duration::from_secs(interval_secs);
+            let mut due = false;
+            {
+                let rt = self.auto_msg_runtime.entry(m.id).or_insert(AutoMsgRuntime {
+                    next: now + interval,
+                    interval_secs,
+                });
+                if rt.interval_secs != interval_secs {
+                    rt.interval_secs = interval_secs;
+                    rt.next = now + interval;
+                }
+                if now >= rt.next {
+                    // Schedule from now (no catch-up burst after a stall) and skip the send
+                    // when we aren't connected to TF2.
+                    rt.next = now + interval;
+                    if self.rcon_state == RconState::Connected {
+                        due = true;
+                    }
+                }
+            }
+            if due {
+                let ch = Channel::from_str(&m.channel).unwrap_or(Channel::Public);
+                let text = m.text.trim().to_string();
+                self.dbg(&format!(
+                    "auto-message {} -> {}: {}",
+                    m.id,
+                    ch.as_str(),
+                    preview_of(&text, 60)
+                ));
+                self.send_plain_message(&text, ch);
+            }
+        }
+    }
+
+    /// Flushes the pending trash-talk/faces burst almost instantly: a tiny 50 ms coalescing
+    /// window (one engine tick) replaces the old 0.9 s delay, so single kills feel as fast as
+    /// death say while kill lines from the same console burst still accumulate and group
+    /// (4+ kills -> one group line; 3+ with a crit / one-shot -> a crit group line; otherwise
+    /// one line per kill). Messages go into the normal send queue, so a chat rate limit only
+    /// delays them (the queue retries every tick until the limiter allows it).
     fn flush_trash_burst(&mut self, now: Instant, force: bool) {
         if self.trash_burst.is_empty() {
             return;
         }
-        if !force && now.duration_since(self.trash_burst_last) < Duration::from_millis(900) {
+        if !force && now.duration_since(self.trash_burst_last) < Duration::from_millis(50) {
             return;
         }
         let kills = std::mem::take(&mut self.trash_burst);
@@ -2893,6 +3400,38 @@ impl Engine {
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
             .collect();
+        if self.cfg.faces {
+            // Face-only mode ignores custom trash-talk lines: every kill gets a kaomoji + word.
+            if n >= 4 || (n >= 3 && crit_like) {
+                let seq = self.trash_talk_seq;
+                self.trash_talk_seq = seq.wrapping_add(1);
+                let msg = crate::faces::burst_line(seq, crit_like);
+                self.dbg(&format!(
+                    "killfeed: burst of {n} kills (crit/one-shot={crit_like}) -> kaomoji: {msg}"
+                ));
+                self.send_plain_message(&msg, ch);
+            } else {
+                for k in kills {
+                    let seq = self.trash_talk_seq;
+                    self.trash_talk_seq = seq.wrapping_add(1);
+                    let style = crate::trashtalk::KillStyle {
+                        weapon: &k.weapon,
+                        class: k.class,
+                        crit: k.crit,
+                        headshot: k.headshot,
+                    };
+                    let msg = crate::faces::kill_line(style, seq);
+                    self.dbg(&format!(
+                        "killfeed: you killed {} ({}) -> kaomoji: {}",
+                        k.victim,
+                        k.class.unwrap_or("generic"),
+                        msg
+                    ));
+                    self.send_plain_message(&msg, ch);
+                }
+            }
+            return;
+        }
         if custom.is_empty() && (n >= 4 || (n >= 3 && crit_like)) {
             let seq = self.trash_talk_seq;
             self.trash_talk_seq = seq.wrapping_add(1);
@@ -2924,9 +3463,16 @@ impl Engine {
         }
     }
 
-    /// Turns auto death excuses on/off (and optionally switches its channel).
+    /// Turns plain auto death excuses on/off. Enabling plain disables `/deathsay-faces`.
     fn set_death_say(&mut self, on: bool, channel: Option<String>) {
-        self.cfg.death_say = on;
+        let faces_was_on = self.cfg.death_say_faces;
+        if on {
+            self.cfg.death_say = true;
+            self.cfg.death_say_faces = false;
+        } else {
+            self.cfg.death_say = false;
+            self.cfg.death_say_faces = false;
+        }
         let confirm_ch = channel.clone();
         if let Some(c) = channel {
             if let Some(ch) = Channel::from_str(&c) {
@@ -2939,39 +3485,301 @@ impl Engine {
                 format!("Death excuses ON - when the killfeed shows you died, a line is sent to {}. Type /deathsay off to stop.", ch.label()),
                 false,
             );
+            if faces_was_on {
+                self.chat_confirm("Auto Death Excuses Faces Off", confirm_ch.as_deref());
+            }
         } else {
             self.set_notice("Death excuses OFF", false);
+            if faces_was_on {
+                self.chat_confirm("Auto Death Excuses Faces Off", confirm_ch.as_deref());
+                return;
+            }
         }
         self.dbg(&format!("death say {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
         self.chat_confirm(if on { "Auto Death Excuses On" } else { "Auto Death Excuses Off" }, confirm_ch.as_deref());
     }
 
+    /// Turns the `/deathsay-faces` flag mode on/off. Enabling turns plain `/deathsay` off.
+    fn set_death_say_faces(&mut self, on: bool, channel: Option<String>) {
+        let plain_was_on = self.cfg.death_say;
+        if on {
+            self.cfg.death_say = false;
+            self.cfg.death_say_faces = true;
+        } else {
+            self.cfg.death_say_faces = false;
+        }
+        let confirm_ch = channel.clone();
+        if let Some(c) = channel {
+            if let Some(ch) = Channel::from_str(&c) {
+                self.cfg.death_say_channel = ch.as_str().to_string();
+            }
+        }
+        let ch = Channel::from_str(&self.cfg.death_say_channel).unwrap_or(Channel::Public);
+        if on {
+            self.set_notice(
+                format!("Death excuses faces ON - when the killfeed shows you died, a face + word is sent to {}. Type /deathsay-faces off to stop.", ch.label()),
+                false,
+            );
+            if plain_was_on {
+                self.chat_confirm("Auto Death Excuses Off", confirm_ch.as_deref());
+            }
+        } else {
+            self.set_notice("Death excuses faces OFF", false);
+        }
+        self.dbg(&format!("death say faces {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
+        self.chat_confirm(if on { "Auto Death Excuses Faces On" } else { "Auto Death Excuses Faces Off" }, confirm_ch.as_deref());
+    }
+
+    /// True when auto chat lines about this player should be skipped (Players tab enabled and
+    /// the name/SteamID is on the ignore list).
+    fn is_ignored_player(&self, name: &str) -> bool {
+        self.cfg.ignore_tab && ignore_list_matches(&self.cfg.ignore_list, name, &self.names)
+    }
+
+    fn build_player_rows(
+        &self,
+        demo_players: &[crate::livefeed::DemoPlayer],
+        pending_kills: &[crate::livefeed::ConsoleKill],
+    ) -> Vec<PlayerRow> {
+        let mut by_sid: HashMap<String, PlayerRow> = HashMap::new();
+
+        // RCON `status` rows: everyone on the server right now, with ping + connected time.
+        for sr in &self.status_rows {
+            let Some(sid) = crate::aliases::canonical_steam_id(&sr.sid) else {
+                continue;
+            };
+            let row = by_sid.entry(sid.clone()).or_default();
+            row.steam_id = sid;
+            let n = crate::livefeed::clean_name(&sr.name);
+            if crate::aliases::usable_alias_name(&n) {
+                row.name = n;
+            }
+            row.ping = sr.ping.clone();
+            row.connected = sr.connected.clone();
+        }
+
+        // Demo userinfo + kill events: class, team, K/D/A and in-match renames. When status
+        // has given us the current roster, only those players are shown: the demo keeps old
+        // slots from people who already left the server.
+        let have_status = !self.status_rows.is_empty();
+        for dp in demo_players {
+            let sid = crate::aliases::canonical_steam_id(&dp.steam_id).or_else(|| {
+                self.status_rows
+                    .iter()
+                    .find(|s| same_player_name(&s.name, &dp.name))
+                    .and_then(|s| crate::aliases::canonical_steam_id(&s.sid))
+            });
+            let Some(sid) = sid else { continue };
+            if have_status && !by_sid.contains_key(&sid) {
+                continue;
+            }
+            let row = by_sid.entry(sid.clone()).or_default();
+            row.steam_id = sid;
+            let dn = crate::livefeed::clean_name(&dp.name);
+            if row.name.is_empty() && crate::aliases::usable_alias_name(&dn) {
+                row.name = dn.clone();
+            } else if !row.name.is_empty()
+                && !dn.is_empty()
+                && !same_player_name(&row.name, &dn)
+                && crate::aliases::usable_alias_name(&dn)
+                && !row.aliases.iter().any(|a| same_player_name(a, &dn))
+            {
+                row.aliases.push(dn);
+            }
+            for a in &dp.aliases {
+                let ca = crate::livefeed::clean_name(a);
+                if crate::aliases::usable_alias_name(&ca)
+                    && !same_player_name(&row.name, &ca)
+                    && !row.aliases.iter().any(|x| same_player_name(x, &ca))
+                {
+                    row.aliases.push(ca);
+                }
+            }
+            if !team_label(dp.team).is_empty() {
+                row.team = team_label(dp.team);
+            }
+            if dp.class != 0 {
+                let c = crate::livefeed::class_name(dp.class);
+                if c != "Unknown" {
+                    row.class_name = c.to_string();
+                }
+            }
+            row.kills = row.kills.saturating_add(dp.kills);
+            row.deaths = row.deaths.saturating_add(dp.deaths);
+            row.score = row.score.saturating_add(dp.score);
+            row.assists = row.assists.saturating_add(dp.assists);
+        }
+
+        // Alias history (status, Steam lookups and earlier matches) fills names/aliases.
+        let me_sid = self.own_steam_id.as_deref().and_then(crate::aliases::canonical_steam_id);
+        for row in by_sid.values_mut() {
+            let book = self.aliases.all_names(&row.steam_id);
+            if row.name.is_empty() {
+                if let Some(last) = book.last() {
+                    row.name = last.clone();
+                }
+            }
+            for n in book {
+                if crate::aliases::usable_alias_name(&n)
+                    && !same_player_name(&row.name, &n)
+                    && !row.aliases.iter().any(|a| same_player_name(a, &n))
+                {
+                    row.aliases.push(n);
+                }
+            }
+            row.is_me = me_sid.as_deref() == Some(row.steam_id.as_str())
+                || (!row.name.is_empty() && same_player_name(&row.name, &self.own_name));
+        }
+
+        let mut rows: Vec<PlayerRow> = by_sid
+            .into_values()
+            .filter(|r| crate::aliases::usable_alias_name(&r.name))
+            .collect();
+
+        // Live tail overlay: console.log kills newer than the demo's newest flushed kill.
+        // +1 kill/score for the killer and +1 death for the victim so the scoreboard ticks
+        // with the killfeed; the exact tf_player_manager values replace it on the next flush.
+        for k in pending_kills {
+            if k.teamkill {
+                continue;
+            }
+            let vk = crate::livefeed::clean_name(&k.killer);
+            let vv = crate::livefeed::clean_name(&k.victim);
+            if !vk.is_empty() && !vk.eq_ignore_ascii_case("World") {
+                if let Some(r) = rows.iter_mut().find(|r| {
+                    same_player_name(&r.name, &vk)
+                        || r.aliases.iter().any(|a| same_player_name(a, &vk))
+                }) {
+                    r.kills = r.kills.saturating_add(1);
+                    r.score = r.score.saturating_add(1);
+                }
+            }
+            if !vv.is_empty() {
+                if let Some(r) = rows.iter_mut().find(|r| {
+                    same_player_name(&r.name, &vv)
+                        || r.aliases.iter().any(|a| same_player_name(a, &vv))
+                }) {
+                    r.deaths = r.deaths.saturating_add(1);
+                }
+            }
+        }
+
+        rows.sort_by(|a, b| {
+            team_rank(&a.team)
+                .cmp(&team_rank(&b.team))
+                .then_with(|| b.score.cmp(&a.score))
+                .then_with(|| b.kills.cmp(&a.kills))
+                .then_with(|| a.deaths.cmp(&b.deaths))
+                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+                .then_with(|| a.steam_id.cmp(&b.steam_id))
+        });
+        rows
+    }
+
+    fn refresh_player_rows(
+        &mut self,
+        demo_players: &[crate::livefeed::DemoPlayer],
+        pending_kills: &[crate::livefeed::ConsoleKill],
+    ) {
+        let rows = self.build_player_rows(demo_players, pending_kills);
+        match self.shared.lock() {
+            Ok(mut s) => {
+                if s.player_rows != rows {
+                    s.player_rows = rows;
+                }
+            }
+            Err(p) => {
+                let mut s = p.into_inner();
+                if s.player_rows != rows {
+                    s.player_rows = rows;
+                }
+            }
+        }
+    }
+
+    /// Sends a domination line unless the exact same victim was announced moments ago. The
+    /// killfeed prediction and the exact sound cue can both discover the same domination; this
+    /// keeps the line single. Returns true when a line was posted.
+    fn announce_domination(&mut self, victim: &str, source: &str) -> bool {
+        if !self.kill_chat_active() {
+            return false;
+        }
+        if self.is_ignored_player(victim) {
+            self.dbg(&format!("ignore list: skipped domination line for {victim} ({source})"));
+            return false;
+        }
+        if let Some((v, at)) = &self.last_dom_announce {
+            if v.eq_ignore_ascii_case(victim) && at.elapsed() < Duration::from_secs(3) {
+                self.dbg(&format!(
+                    "killfeed: domination on {victim} already announced ({source} confirms)"
+                ));
+                return false;
+            }
+        }
+        let seq = self.dom_talk_seq;
+        self.dom_talk_seq = seq.wrapping_add(1);
+        let msg = if self.cfg.faces {
+            crate::faces::domination_line(seq)
+        } else {
+            crate::trashtalk::domination_line(victim, seq)
+        };
+        let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+        self.dbg(&format!(
+            "killfeed: DOMINATION on {victim} ({source}) -> {}: {msg}",
+            if self.cfg.faces { "kaomoji" } else { "trash talk" }
+        ));
+        self.send_plain_message(&msg, ch);
+        self.trash_burst_last = Instant::now();
+        self.last_dom_announce = Some((victim.to_string(), Instant::now()));
+        true
+    }
+
+    /// Revenge twin of `announce_domination`.
+    fn announce_revenge(&mut self, former_dominator: &str, source: &str) -> bool {
+        if !self.kill_chat_active() {
+            return false;
+        }
+        if self.is_ignored_player(former_dominator) {
+            self.dbg(&format!(
+                "ignore list: skipped revenge line for {former_dominator} ({source})"
+            ));
+            return false;
+        }
+        if let Some((v, at)) = &self.last_rev_announce {
+            if v.eq_ignore_ascii_case(former_dominator) && at.elapsed() < Duration::from_secs(3) {
+                self.dbg(&format!(
+                    "killfeed: revenge on {former_dominator} already announced ({source} confirms)"
+                ));
+                return false;
+            }
+        }
+        let seq = self.revenge_seq;
+        self.revenge_seq = seq.wrapping_add(1);
+        let msg = if self.cfg.faces {
+            crate::faces::revenge_line(seq)
+        } else {
+            crate::trashtalk::revenge_line(former_dominator, seq)
+        };
+        let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
+        self.dbg(&format!(
+            "killfeed: REVENGE on {former_dominator} ({source}) -> {}: {msg}",
+            if self.cfg.faces { "kaomoji" } else { "trash talk" }
+        ));
+        self.send_plain_message(&msg, ch);
+        self.trash_burst_last = Instant::now();
+        self.last_rev_announce = Some((former_dominator.to_string(), Instant::now()));
+        true
+    }
+
     /// Posts a domination/revenge trash-talk line for an own-player domination event learned
     /// from the demo assist/exact-flag sync (the live kill path handles its own events inline).
     fn announce_dom_event(&mut self, ev: &DomEvent) {
-        if !self.cfg.trash_talk {
-            return;
-        }
         match ev {
             DomEvent::Domination { victim, .. } => {
-                let seq = self.dom_talk_seq;
-                self.dom_talk_seq = seq.wrapping_add(1);
-                let msg = crate::trashtalk::domination_line(victim, seq);
-                let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
-                self.dbg(&format!("killfeed: DOMINATION on {victim} (demo assist sync) -> trash talk: {msg}"));
-                self.send_plain_message(&msg, ch);
-                self.trash_burst_last = Instant::now();
+                self.announce_domination(victim, "demo assist sync");
             }
             DomEvent::Revenge { former_dominator, .. } => {
-                let seq = self.revenge_seq;
-                self.revenge_seq = seq.wrapping_add(1);
-                let msg = crate::trashtalk::revenge_line(former_dominator, seq);
-                let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
-                self.dbg(&format!(
-                    "killfeed: REVENGE on {former_dominator} (demo assist sync) -> trash talk: {msg}"
-                ));
-                self.send_plain_message(&msg, ch);
-                self.trash_burst_last = Instant::now();
+                self.announce_revenge(former_dominator, "demo assist sync");
             }
         }
     }
@@ -2995,9 +3803,14 @@ impl Engine {
         // Instant console.log row for the Killfeed page. The demo has the extra fields (assist,
         // death flags) but TF2 flushes its demo write buffer only every ~736 KB, so the page
         // uses these rows for the live tail and swaps them for the demo rows when it catches up.
+        // A player-credited environment kill ("Name killed Victim with world.") IS a real kill:
+        // the server's GetDeathScorer/CalcDominationAndRevenge credits that player, so it must
+        // count for domination/revenge and reset the victim's counter. Only a pure World
+        // killer ("World killed ...") is skipped.
         let est_flags = if !teamkill
-            && !k.weapon.eq_ignore_ascii_case("world")
+            && !k.killer.trim().is_empty()
             && !k.killer.eq_ignore_ascii_case("world")
+            && !victim_clean.eq_ignore_ascii_case("world")
         {
             let kn = crate::livefeed::clean_name(&k.killer);
             let vn = crate::livefeed::clean_name(&victim_clean);
@@ -3035,17 +3848,34 @@ impl Engine {
             && same_player_name(&k.killer, &self.own_name)
             && !same_player_name(&victim_clean, &self.own_name);
         let own_death = !teamkill && !own_kill && same_player_name(&victim_clean, &self.own_name);
+        // Players tab ignore list: no auto killsay/deathsay/domination/revenge lines about an
+        // ignored victim (own kill) or an ignored killer (own death). The killfeed page still
+        // shows the fact; only our automatic chat output is skipped.
+        let ignore_victim = own_kill && self.is_ignored_player(&victim_clean);
+        let ignore_killer = own_death && self.is_ignored_player(&k.killer);
+        if ignore_victim || ignore_killer {
+            self.dbg(&format!(
+                "ignore list: skipped auto line for own {} with {}",
+                if own_kill { "kill" } else { "death" },
+                if own_kill { victim_clean.as_str() } else { k.killer.as_str() }
+            ));
+            return;
+        }
         // Domination tracking: TF2's own rule (server source: CalcDominationAndRevenge +
         // TrackKillStats) - 4 unanswered kills on the same victim starts a domination, the
         // dominated player killing their dominator earns revenge and clears it. Only the
-        // local player's pairs matter here; team kills and "world" deaths never count.
-        let is_world = k.weapon.eq_ignore_ascii_case("world");
+        // local player's pairs matter here; team kills and pure "World killed ..." deaths
+        // never count. A player-credited environment death ("Name killed Victim with world.")
+        // DOES count: GetDeathScorer credits that player and CalcDominationAndRevenge runs for
+        // them, so it must increment their count and reset the victim's counter (otherwise a
+        // stale counter posts a false domination later).
+        let world_killer = k.killer.trim().is_empty() || k.killer.eq_ignore_ascii_case("world");
         // Tracked names are clean_name()-normalised so the live killfeed keys match the
         // demo-flushed assist/exact-flag sync (which also uses clean_name).
         let me = crate::livefeed::clean_name(&self.own_name);
         let dom_victim = crate::livefeed::clean_name(&victim_clean);
         let dom_killer = crate::livefeed::clean_name(&k.killer);
-        let dom_event = if (own_kill || own_death) && !teamkill && !is_world {
+        let dom_event = if (own_kill || own_death) && !teamkill && !world_killer {
             if own_kill {
                 self.dom.on_kill(&me, &dom_victim)
             } else {
@@ -3054,28 +3884,14 @@ impl Engine {
         } else {
             None
         };
-        if own_kill && self.cfg.trash_talk {
+        if own_kill && self.kill_chat_active() {
             match &dom_event {
                 Some(DomEvent::Domination { victim, .. }) => {
-                    let seq = self.dom_talk_seq;
-                    self.dom_talk_seq = seq.wrapping_add(1);
-                    let msg = crate::trashtalk::domination_line(victim, seq);
-                    let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
-                    self.dbg(&format!("killfeed: DOMINATION on {victim} -> trash talk: {msg}"));
-                    self.send_plain_message(&msg, ch);
-                    self.trash_burst_last = Instant::now();
+                    self.announce_domination(victim, "killfeed");
                     return;
                 }
                 Some(DomEvent::Revenge { former_dominator, .. }) => {
-                    let seq = self.revenge_seq;
-                    self.revenge_seq = seq.wrapping_add(1);
-                    let msg = crate::trashtalk::revenge_line(former_dominator, seq);
-                    let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
-                    self.dbg(&format!(
-                        "killfeed: REVENGE on {former_dominator} -> trash talk: {msg}"
-                    ));
-                    self.send_plain_message(&msg, ch);
-                    self.trash_burst_last = Instant::now();
+                    self.announce_revenge(former_dominator, "killfeed");
                     return;
                 }
                 _ => {}
@@ -3102,36 +3918,45 @@ impl Engine {
                 headshot,
                 self.trash_burst.len()
             ));
-            // Group thresholds post immediately (no extra wait): 4+ kills in the burst, or
-            // 3+ kills with a crit / one-shot in the mix. Otherwise the burst flushes 0.9 s
-            // after the last kill (see flush_trash_burst).
+            // Group thresholds post immediately: 4+ kills in the burst, or 3+ kills with a
+            // crit / one-shot in the mix. Otherwise the burst flushes on the next engine tick
+            // (instant, like death say; see flush_trash_burst).
             let crit_any = self.trash_burst.iter().any(|k| k.crit_like);
             if self.trash_burst.len() >= 4 || (self.trash_burst.len() >= 3 && crit_any) {
                 self.flush_trash_burst(Instant::now(), true);
             }
             return;
         }
-        if own_death && !own_kill && self.cfg.death_say {
+        if own_death && !own_kill && (self.cfg.death_say || self.cfg.death_say_faces) {
             if self.death_say_last.elapsed() < Duration::from_millis(2500) {
                 return;
             }
             self.death_say_last = Instant::now();
             let seq = self.death_say_seq;
             self.death_say_seq = seq.wrapping_add(1);
-            let custom: Vec<String> = self
-                .cfg
-                .death_say_custom
-                .lines()
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty())
-                .collect();
-            let msg = crate::deathsay::line_for(&k.killer, &k.weapon, seq, &custom);
             let ch = Channel::from_str(&self.cfg.death_say_channel).unwrap_or(Channel::Public);
-            self.dbg(&format!(
-                "killfeed: you died to {} with {} -> death excuse: {}",
-                k.killer, k.weapon, msg
-            ));
-            self.send_plain_message(&msg, ch);
+            if self.cfg.death_say_faces {
+                let msg = crate::faces::death_line(seq);
+                self.dbg(&format!(
+                    "killfeed: you died to {} with {} -> death faces: {}",
+                    k.killer, k.weapon, msg
+                ));
+                self.send_plain_message(&msg, ch);
+            } else {
+                let custom: Vec<String> = self
+                    .cfg
+                    .death_say_custom
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                let msg = crate::deathsay::line_for(&k.killer, &k.weapon, seq, &custom);
+                self.dbg(&format!(
+                    "killfeed: you died to {} with {} -> death excuse: {}",
+                    k.killer, k.weapon, msg
+                ));
+                self.send_plain_message(&msg, ch);
+            }
         }
     }
 
@@ -3336,6 +4161,24 @@ mod tests {
         assert_eq!(norm_name("ｔｅｓｔ\u{200b}"), norm_name("test"));
         assert_eq!(norm_name("  Player\u{2060}\u{200d}One "), norm_name("playerone"));
         assert_ne!(norm_name("test"), norm_name("test2"));
+    }
+
+    #[test]
+    fn ignore_list_matches_names_and_steam_ids() {
+        let mut names = HashMap::new();
+        names.insert("U:1:11111".to_string(), "FriendPlayer".to_string());
+        names.insert("U:1:22222".to_string(), "OtherPlayer".to_string());
+        // Name matching ignores case, decoration and comments/blank lines.
+        assert!(ignore_list_matches("# friends\n\n  friendplayer  ", "FriendPlayer", &names));
+        assert!(ignore_list_matches("FriendPlayer", "friendPlayer\u{200b}", &names));
+        // SteamID forms resolve through the learned SteamID → name map.
+        assert!(ignore_list_matches("U:1:11111", "FriendPlayer", &names));
+        assert!(ignore_list_matches("76561197960276839", "FriendPlayer", &names)); // 11111
+        assert!(ignore_list_matches("STEAM_0:1:5555", "FriendPlayer", &names)); // 5555*2+1 = 11111
+        // Non-matching / comment-only entries do not ignore anyone.
+        assert!(!ignore_list_matches("SomeoneElse\nU:1:22222", "FriendPlayer", &names));
+        assert!(!ignore_list_matches("# U:1:11111", "FriendPlayer", &names));
+        assert!(!ignore_list_matches("", "FriendPlayer", &names));
     }
 
     #[test]

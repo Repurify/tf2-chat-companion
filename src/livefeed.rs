@@ -24,6 +24,7 @@ use tf_demo_parser::demo::data::{DemoTick, UserInfo};
 use tf_demo_parser::demo::gameevent_gen::GameEvent;
 use tf_demo_parser::demo::header::Header;
 use tf_demo_parser::demo::message::{Message, MessageType};
+use tf_demo_parser::demo::packet::datatable::{ParseSendTable, ServerClass};
 use tf_demo_parser::demo::packet::stringtable::StringTableEntry;
 use tf_demo_parser::demo::parser::MessageHandler;
 use tf_demo_parser::{Demo, DemoParser, ParserState};
@@ -156,6 +157,8 @@ pub struct LiveFeed {
     pub updated_at: Option<Instant>,
     pub interval: f32,
     pub error: String,
+    /// Player names + SteamIDs from the demo's userinfo table (for the Players tab aliases).
+    pub players: Vec<DemoPlayer>,
 }
 
 impl LiveFeed {
@@ -276,11 +279,35 @@ pub fn clock(secs: f32) -> String {
 // Demo parsing
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone, Default)]
 struct UserState {
     name: String,
     team: u8,
     class: u8,
+    steam_id: String,
+    /// Entity index of this player (matches CTFPlayerResource array slots).
+    resource_slot: u32,
+    /// Earlier names this user slot has shown (in-match renames / reconnects).
+    aliases: Vec<String>,
+}
+
+impl UserState {
+    fn observe_name(&mut self, raw: &str) {
+        let n = raw.trim();
+        if n.is_empty() || same_demo_name(&self.name, n) {
+            return;
+        }
+        if !self.name.is_empty() && !self.aliases.iter().any(|a| same_demo_name(a, &self.name)) {
+            self.aliases.push(self.name.clone());
+        }
+        self.name = n.to_string();
+    }
+}
+
+fn same_demo_name(a: &str, b: &str) -> bool {
+    let a = clean_name(a);
+    let b = clean_name(b);
+    !a.is_empty() && a.eq_ignore_ascii_case(&b)
 }
 
 #[derive(Debug)]
@@ -328,6 +355,19 @@ fn in_active_round(tick: u32, rounds: &[(u32, RoundKind)]) -> bool {
     }
 }
 
+/// Scoreboard values from the networked `tf_player_manager` (CTFPlayerResource) entity:
+/// `m_iScore` is the frag/kill count, `m_iDeaths` deaths, `m_iTotalScore` score points.
+/// These are the exact numbers the in-game scoreboard shows, including kills from before the
+/// demo recording started. There is no networked assist count for other players.
+#[derive(Debug, Default, Clone)]
+struct ResourceSlot {
+    score: Option<u32>,
+    deaths: Option<u32>,
+    total_score: Option<u32>,
+    team: Option<u8>,
+    class: Option<u8>,
+}
+
 #[derive(Debug, Default)]
 struct DemoParserImpl {
     users: HashMap<u16, UserState>,
@@ -335,13 +375,18 @@ struct DemoParserImpl {
     rounds: Vec<(u32, RoundKind)>,
     map: String,
     interval: f32,
+    resource: HashMap<u32, ResourceSlot>,
+    class_names: Vec<String>,
 }
 
 impl MessageHandler for DemoParserImpl {
     type Output = DemoParserImpl;
 
     fn does_handle(t: MessageType) -> bool {
-        matches!(t, MessageType::GameEvent | MessageType::ServerInfo)
+        matches!(
+            t,
+            MessageType::GameEvent | MessageType::ServerInfo | MessageType::PacketEntities
+        )
     }
 
     fn handle_header(&mut self, h: &Header) {
@@ -352,6 +397,40 @@ impl MessageHandler for DemoParserImpl {
 
     fn handle_message(&mut self, m: &Message, tick: DemoTick, _s: &ParserState) {
         match m {
+            Message::PacketEntities(pe) => {
+                for ent in &pe.entities {
+                    let Some(cname) = self.class_names.get(usize::from(ent.server_class)) else {
+                        continue;
+                    };
+                    if cname != "CTFPlayerResource" {
+                        continue;
+                    }
+                    for prop in ent.props(_s) {
+                        let Some((table, name)) = prop.identifier.names() else {
+                            continue;
+                        };
+                        let Ok(slot) = name.as_ref().parse::<u32>() else {
+                            continue;
+                        };
+                        let Ok(val) = i64::try_from(&prop.value) else {
+                            continue;
+                        };
+                        if val < 0 {
+                            continue;
+                        }
+                        let val = val as u32;
+                        let r = self.resource.entry(slot).or_default();
+                        match table.as_ref() {
+                            "m_iScore" => r.score = Some(val),
+                            "m_iDeaths" => r.deaths = Some(val),
+                            "m_iTotalScore" => r.total_score = Some(val),
+                            "m_iTeam" => r.team = Some(val.min(255) as u8),
+                            "m_iPlayerClass" => r.class = Some(val.min(255) as u8),
+                            _ => {}
+                        }
+                    }
+                }
+            }
             Message::ServerInfo(si) => {
                 if !si.map.is_empty() {
                     self.map = si.map.clone();
@@ -382,7 +461,7 @@ impl MessageHandler for DemoParserImpl {
                         u.team = t.team;
                         let n = t.name.to_string();
                         if !n.is_empty() {
-                            u.name = n;
+                            u.observe_name(&n);
                         }
                     }
                 }
@@ -424,16 +503,50 @@ impl MessageHandler for DemoParserImpl {
             ) {
                 let uid: u16 = ui.player_info.user_id.into();
                 let u = self.users.entry(uid).or_default();
+                u.resource_slot = u32::from(ui.entity_id);
+                if !ui.player_info.steam_id.is_empty() {
+                    u.steam_id = ui.player_info.steam_id.clone();
+                }
                 if !ui.player_info.name.is_empty() {
-                    u.name = ui.player_info.name;
+                    u.observe_name(&ui.player_info.name);
                 }
             }
         }
     }
 
+    fn handle_data_tables(
+        &mut self,
+        _parse_tables: &[ParseSendTable],
+        server_classes: &[ServerClass],
+        _s: &ParserState,
+    ) {
+        self.class_names = server_classes
+            .iter()
+            .map(|c| c.name.as_ref().to_string())
+            .collect();
+    }
+
     fn into_output(self, _s: &ParserState) -> Self::Output {
         self
     }
+}
+
+/// A player slot from the demo's userinfo string table, with every name seen for that
+/// SteamID during the parsed demo (renames show up as aliases).
+#[derive(Debug, Clone, Default)]
+pub struct DemoPlayer {
+    pub name: String,
+    pub steam_id: String,
+    pub aliases: Vec<String>,
+    pub team: u8,
+    pub class: u8,
+    /// Frags/kills, deaths and score points from CTFPlayerResource when available (exact
+    /// scoreboard values); otherwise counted from this demo's player_death events.
+    pub kills: u32,
+    pub deaths: u32,
+    pub score: u32,
+    pub assists: u32,
+    pub exact: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -445,6 +558,7 @@ pub struct ParsedDemo {
     pub assists: usize,
     pub dom_events: usize,
     pub preround_skipped: usize,
+    pub players: Vec<DemoPlayer>,
 }
 
 fn is_player_id(id: u16) -> bool {
@@ -519,7 +633,89 @@ pub fn parse_demo(bytes: &[u8]) -> Result<ParsedDemo, String> {
     let total_kills = rows.len();
     rows.reverse(); // newest first
     rows.truncate(MAX_ROWS);
-    Ok(ParsedDemo { map: p.map, interval, kills: rows, total_kills, assists, dom_events, preround_skipped })
+
+    // Player names for the Players tab / `/aliases`: aggregate every name each SteamID has
+    // shown in this demo (slot aliases + logname changes), newest observation last.
+    // Per-player K/D/A from every real death event (feign deaths are not deaths/kills).
+    let mut k_cnt: HashMap<u16, u32> = HashMap::new();
+    let mut d_cnt: HashMap<u16, u32> = HashMap::new();
+    let mut a_cnt: HashMap<u16, u32> = HashMap::new();
+    for k in &p.raw {
+        if k.flags & FLAG_FEIGN_DEATH != 0 {
+            continue;
+        }
+        if is_player_id(k.attacker) && k.attacker != k.victim {
+            *k_cnt.entry(k.attacker).or_default() += 1;
+        }
+        if is_player_id(k.victim) {
+            *d_cnt.entry(k.victim).or_default() += 1;
+        }
+        if is_player_id(k.assister) && k.assister != k.attacker && k.assister != k.victim {
+            *a_cnt.entry(k.assister).or_default() += 1;
+        }
+    }
+    let mut by_sid: HashMap<String, DemoPlayer> = HashMap::new();
+    for (&uid, u) in &p.users {
+        if u.name.is_empty() {
+            continue;
+        }
+        let key = if u.steam_id.is_empty() {
+            format!("name:{}", clean_name(&u.name).to_ascii_lowercase())
+        } else {
+            u.steam_id.clone()
+        };
+        let dp = by_sid.entry(key).or_default();
+        dp.steam_id = u.steam_id.clone();
+        let res = p.resource.get(&u.resource_slot);
+        if let Some(r) = res {
+            if let Some(k) = r.score {
+                dp.kills = dp.kills.max(k);
+                dp.exact = true;
+            }
+            if let Some(d) = r.deaths {
+                dp.deaths = dp.deaths.max(d);
+                dp.exact = true;
+            }
+            if let Some(sc) = r.total_score {
+                dp.score = dp.score.max(sc);
+                dp.exact = true;
+            }
+            if let Some(t) = r.team {
+                dp.team = t;
+            } else {
+                dp.team = u.team;
+            }
+            if let Some(c) = r.class {
+                dp.class = c;
+            } else {
+                dp.class = u.class;
+            }
+        } else {
+            dp.team = u.team;
+            dp.class = u.class;
+            if !dp.exact {
+                dp.kills = dp.kills.saturating_add(*k_cnt.get(&uid).unwrap_or(&0));
+                dp.deaths = dp.deaths.saturating_add(*d_cnt.get(&uid).unwrap_or(&0));
+            }
+        }
+        dp.assists = dp.assists.saturating_add(*a_cnt.get(&uid).unwrap_or(&0));
+        for n in u.aliases.iter().chain(std::iter::once(&u.name)) {
+            let cn = clean_name(n);
+            if cn.is_empty() {
+                continue;
+            }
+            if dp.name.is_empty() {
+                dp.name = cn;
+            } else if !dp.name.eq_ignore_ascii_case(&cn) && !dp.aliases.iter().any(|a| a.eq_ignore_ascii_case(&cn)) {
+                dp.aliases.push(dp.name.clone());
+                dp.name = cn;
+            }
+        }
+    }
+    let mut players: Vec<DemoPlayer> = by_sid.into_values().filter(|p| !p.name.is_empty()).collect();
+    players.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+
+    Ok(ParsedDemo { map: p.map, interval, kills: rows, total_kills, assists, dom_events, preround_skipped, players })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -685,6 +881,7 @@ pub fn spawn_watcher(tf_dir: Arc<Mutex<PathBuf>>, shared: Arc<Mutex<SharedState>
                             cur.kills = p.kills;
                             cur.total_kills = p.total_kills;
                             cur.assists = p.assists;
+                            cur.players = p.players;
                             cur.dom_events = p.dom_events;
                             cur.preround_skipped = p.preround_skipped;
                             cur.bytes = bytes.len() as u64;

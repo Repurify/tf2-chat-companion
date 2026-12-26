@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, AutoMessage};
 use crate::engine::{self, EngineHandle, EngineMsg, SharedState, UiCmd};
 use crate::history::HistoryStore;
 
@@ -221,6 +221,12 @@ pub fn run() -> i32 {
         r#"{"U:1:11111":"PartyPal","U:1:22222":"TestPlayer"}"#,
     )
     .unwrap();
+    // Pre-seed one alias history entry: it must NOT be shown as an alias or listed by /aliases.
+    std::fs::write(
+        data_dir.join("aliases.json"),
+        r#"{"U:1:70000000001":["OldTestName","TestPlayer"]}"#,
+    )
+    .unwrap();
 
     let mock = match MockRcon::start() {
         Ok(m) => m,
@@ -232,6 +238,8 @@ pub fn run() -> i32 {
     println!("== TF2 Chat Companion end-to-end test (mock RCON on port {}, temp log {}) ==", mock.port, log_path.display());
 
     let mut cfg = AppConfig::default();
+    cfg.player_aliases
+        .insert("U:1:70000000001".into(), "TestCustom".into());
     cfg.console_log = log_path.to_string_lossy().to_string();
     cfg.rcon_host = "127.0.0.1".into();
     cfg.rcon_port = mock.port;
@@ -246,6 +254,8 @@ pub fn run() -> i32 {
     cfg.relay_channel = "party".into();
     cfg.out_channel = "public".into();
     cfg.own_name = "TestPlayer".into();
+    cfg.ignore_tab = true;
+    cfg.ignore_list = "IgnoredVictim\nU:1:11111".into();
     cfg.morse_auto = true;
     cfg.morse_relay = true;
     cfg.dedupe_window_ms = 150;
@@ -406,6 +416,24 @@ pub fn run() -> i32 {
         "own identity is learned from console status lines; party-chat command then runs",
         own_party_cmd,
         format!("say_party morse SOS: {own_party_cmd}"),
+    );
+
+    // ---- 8b3. /aliases lists custom aliases only (not alias history) --------------------
+    let say_before_alias = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/aliases".into())));
+    let alias_said = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before_alias)
+                .any(|c| c.starts_with("say_party ") && c.contains("[Aliases]") && c.contains("TestPlayer") && c.contains("TestCustom") && !c.contains("OldTestName"))
+        },
+        5000,
+    );
+    c.check(
+        "/aliases lists only custom aliases (not alias history) in party chat",
+        alias_said,
+        format!("{:?}", mock.say_commands().into_iter().skip(say_before_alias).collect::<Vec<_>>()),
     );
 
     // ---- 8c. channel-suffixed commands (/morse-team, /morse-party) --------------------
@@ -868,14 +896,14 @@ pub fn run() -> i32 {
             mock.say_commands()
                 .iter()
                 .skip(say_before)
-                .any(|c| c.contains("\"[Help: see the Commands page in the app]\""))
+                .any(|c| c.contains("\"[Help] ") && c.starts_with("say_party "))
         },
         5000,
     );
     let ht = crate::commands::help_text();
     c.check(
-        "/help confirms in party chat and the help text lists commands",
-        help_conf && ht.contains("/morse") && !ht.contains("/auto") && ht.contains("/trashtalk") && ht.contains("/oldeng"),
+        "/help posts the compact command list to party chat and the help text lists commands",
+        help_conf && ht.contains("/morse") && !ht.contains("/auto") && ht.contains("/trashtalk") && ht.contains("/aliases") && ht.contains("/oldeng"),
         "",
     );
 
@@ -1124,6 +1152,316 @@ pub fn run() -> i32 {
     // section captures its say_commands() baseline.
     std::thread::sleep(Duration::from_millis(1500));
 
+    // ---- 11d1. player-credited world kill resets the domination counter ----------------
+    let ww_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk on".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(ww_before)
+                .any(|c| c == "say_party \"[Auto Trash Talk On]\"")
+        },
+        5000,
+    );
+    let ww_after_on = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &[
+            "TestPlayer killed WorldVictim with scattergun.",
+            "TestPlayer killed WorldVictim with scattergun.",
+            "WorldVictim killed TestPlayer with world.",
+            "TestPlayer killed WorldVictim with scattergun.",
+            "TestPlayer killed WorldVictim with scattergun.",
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(1300));
+    // Every possible domination-pool line for this victim (seq covers the pool rotation).
+    let ww_dom_lines: std::collections::HashSet<String> = (0..64u64)
+        .map(|seq| format!("say \"{}\"", crate::trashtalk::domination_line("WorldVictim", seq)))
+        .collect();
+    let ww_no_false_dom = mock
+        .say_commands()
+        .iter()
+        .skip(ww_after_on)
+        .all(|c| !ww_dom_lines.contains(c));
+    let ww_before_dom = mock.say_commands().len();
+    append_lines(
+        &log_path,
+        &[
+            "TestPlayer killed WorldVictim with scattergun.",
+            "TestPlayer killed WorldVictim with scattergun.",
+        ],
+    );
+    let ww_real_dom = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(ww_before_dom)
+                .any(|c| ww_dom_lines.contains(c))
+        },
+        5000,
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk off".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(3)
+                .any(|c| c == "say_party \"[Auto Trash Talk Off]\"")
+        },
+        5000,
+    );
+    c.check(
+        "player-credited world kill resets the domination counter (no false dom; 4 real kills still dom)",
+        ww_no_false_dom && ww_real_dom,
+        format!(
+            "no_false={ww_no_false_dom} real_dom={ww_real_dom} said={:?}",
+            mock.say_commands().into_iter().skip(ww_after_on).collect::<Vec<_>>()
+        ),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+
+    // ---- 11d2. -faces flags: face+word only, mutually exclusive with plain modes ---------
+    let face_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk on".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(face_before)
+                .any(|c| c == "say_party \"[Auto Trash Talk On]\"")
+        },
+        5000,
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk-faces on".into())));
+    let faces_switched = wait_until(
+        || {
+            let tail: Vec<String> = mock.say_commands().into_iter().skip(face_before).collect();
+            tail.iter().any(|c| c == "say_party \"[Auto Trash Talk Off]\"")
+                && tail.iter().any(|c| c == "say_party \"[Auto Trash Talk Faces On]\"")
+        },
+        5000,
+    );
+    let face_after_on = mock.say_commands().len();
+    append_lines(&log_path, &["TestPlayer killed FaceVictim with scattergun."]);
+    let face_said = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(face_after_on)
+                .any(|c| c.starts_with("say \"("))
+        },
+        8000,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let face_batch: Vec<String> = mock.say_commands().into_iter().skip(face_after_on).collect();
+    let face_ok = face_said
+        && face_batch.iter().any(|c| {
+            c.starts_with("say \"(") && c.split_whitespace().count() >= 3 && !c.contains("FaceVictim")
+        });
+    // Bare /trashtalk while the faces variant is on must turn it OFF (not switch to plain).
+    let before_bare_off = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk".into())));
+    let bare_off = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(before_bare_off)
+                .any(|c| c == "say_party \"[Auto Trash Talk Faces Off]\"")
+        },
+        5000,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let bare_off_tail: Vec<String> = mock.say_commands().into_iter().skip(before_bare_off).collect();
+    let bare_off_ok = bare_off
+        && !bare_off_tail
+            .iter()
+            .any(|c| c.contains("[Auto Trash Talk On]") || c.contains("[Auto Trash Talk Faces On]"));
+    // Now both are off: bare /trashtalk turns plain trash talk on.
+    let before_bare_on = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk".into())));
+    let bare_on = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(before_bare_on)
+                .any(|c| c == "say_party \"[Auto Trash Talk On]\"")
+        },
+        5000,
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk off".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(3)
+                .any(|c| c == "say_party \"[Auto Trash Talk Off]\"")
+        },
+        5000,
+    );
+    // death-say faces flag
+    let death_before = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/deathsay on".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(death_before)
+                .any(|c| c == "say_party \"[Auto Death Excuses On]\"")
+        },
+        5000,
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/deathsay-faces on".into())));
+    let death_switched = wait_until(
+        || {
+            let tail: Vec<String> = mock.say_commands().into_iter().skip(death_before).collect();
+            tail.iter().any(|c| c == "say_party \"[Auto Death Excuses Off]\"")
+                && tail.iter().any(|c| c == "say_party \"[Auto Death Excuses Faces On]\"")
+        },
+        5000,
+    );
+    let death_after_on = mock.say_commands().len();
+    append_lines(&log_path, &["EnemyGuy killed TestPlayer with scattergun."]);
+    let death_face_said = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(death_after_on)
+                .any(|c| c.starts_with("say \"("))
+        },
+        8000,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let death_batch: Vec<String> = mock.say_commands().into_iter().skip(death_after_on).collect();
+    let death_face_ok = death_face_said
+        && death_batch.iter().any(|c| {
+            c.starts_with("say \"(") && c.split_whitespace().count() >= 3 && !c.contains("EnemyGuy")
+        });
+    // Bare /deathsay while death-faces is on must turn it OFF, not enable plain.
+    let before_death_bare_off = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/deathsay".into())));
+    let death_bare_off = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(before_death_bare_off)
+                .any(|c| c == "say_party \"[Auto Death Excuses Faces Off]\"")
+        },
+        5000,
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let death_bare_off_tail: Vec<String> = mock
+        .say_commands()
+        .into_iter()
+        .skip(before_death_bare_off)
+        .collect();
+    let death_bare_off_ok = death_bare_off
+        && !death_bare_off_tail.iter().any(|c| {
+            c.contains("[Auto Death Excuses On]") || c.contains("[Auto Death Excuses Faces On]")
+        });
+    let before_death_bare_on = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/deathsay".into())));
+    let death_bare_on = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(before_death_bare_on)
+                .any(|c| c == "say_party \"[Auto Death Excuses On]\"")
+        },
+        5000,
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/deathsay off".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(3)
+                .any(|c| c == "say_party \"[Auto Death Excuses Off]\"")
+        },
+        5000,
+    );
+    c.check(
+        "/trashtalk-faces and /deathsay-faces send face+word only and mutually exclude plain modes",
+        faces_switched && face_ok && bare_off_ok && bare_on && death_switched && death_face_ok && death_bare_off_ok && death_bare_on,
+        format!(
+            "switched={faces_switched} face_ok={face_ok} bare_off={bare_off_ok} bare_on={bare_on} death_switched={death_switched} death_face_ok={death_face_ok} death_bare_off={death_bare_off_ok} death_bare_on={death_bare_on} faces={face_batch:?} deaths={death_batch:?}"
+        ),
+    );
+    std::thread::sleep(Duration::from_millis(1400));
+
+    // ---- 11e. Players tab ignore list: kills/deaths involving ignored names or IDs --------
+    let say_before_ign = mock.say_commands().len();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk on".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before_ign)
+                .any(|c| c == "say_party \"[Auto Trash Talk On]\"")
+        },
+        5000,
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/deathsay on".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before_ign)
+                .any(|c| c == "say_party \"[Auto Death Excuses On]\"")
+        },
+        5000,
+    );
+    let say_after_ign_on = mock.say_commands().len();
+    append_lines(&log_path, &["TestPlayer killed IgnoredVictim with scattergun."]);
+    std::thread::sleep(Duration::from_millis(1400));
+    let ignored_kill_silent = mock
+        .say_commands()
+        .iter()
+        .skip(say_after_ign_on)
+        .all(|c| !c.starts_with("say \""));
+    append_lines(&log_path, &["PartyPal killed TestPlayer with scattergun."]);
+    std::thread::sleep(Duration::from_millis(1200));
+    let ignored_death_silent = mock
+        .say_commands()
+        .iter()
+        .skip(say_after_ign_on)
+        .all(|c| !c.starts_with("say \""));
+    let say_before_normal = mock.say_commands().len();
+    append_lines(&log_path, &["TestPlayer killed NormalVictim with scattergun."]);
+    let normal_said = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(say_before_normal)
+                .any(|c| c.starts_with("say \""))
+        },
+        5000,
+    );
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/trashtalk off".into())));
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::UserInput("/deathsay off".into())));
+    let _ = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .rev()
+                .take(4)
+                .any(|c| c == "say_party \"[Auto Trash Talk Off]\"")
+        },
+        5000,
+    );
+    c.check(
+        "ignore list (Players tab) skips killsay for an ignored name and deathsay for an ignored SteamID, normal kills still talk",
+        ignored_kill_silent && ignored_death_silent && normal_said,
+        format!(
+            "kill_silent={ignored_kill_silent} death_silent={ignored_death_silent} normal={normal_said} said={:?}",
+            mock.say_commands().into_iter().skip(say_after_ign_on).collect::<Vec<_>>()
+        ),
+    );
+
     // ---- 12. translation failure: nothing incomplete is sent -------------------------
     let mut broken = cfg.clone();
     broken.provider_primary = "deepl".into();
@@ -1144,6 +1482,49 @@ pub fn run() -> i32 {
     );
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::ApplyConfig(Box::new(cfg.clone()))));
     std::thread::sleep(Duration::from_millis(300));
+
+    // ---- 12b. Auto-Message tab: saved message sends every interval, stops when disabled --
+    let mut am_cfg = cfg.clone();
+    am_cfg.auto_messages = vec![AutoMessage {
+        id: 1,
+        enabled: true,
+        text: "AutoMessage e2e ping".into(),
+        interval_secs: 1,
+        channel: "party".into(),
+    }];
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::ApplyConfig(Box::new(am_cfg))));
+    let am_before = mock.say_commands().len();
+    let am_ok = wait_until(
+        || {
+            mock.say_commands()
+                .iter()
+                .skip(am_before)
+                .filter(|c| c.as_str() == "say_party \"AutoMessage e2e ping\"")
+                .count()
+                >= 2
+        },
+        7000,
+    );
+    let am_count = mock
+        .say_commands()
+        .iter()
+        .skip(am_before)
+        .filter(|c| c.as_str() == "say_party \"AutoMessage e2e ping\"")
+        .count();
+    let _ = handle.tx.send(EngineMsg::Ui(UiCmd::ApplyConfig(Box::new(cfg.clone()))));
+    std::thread::sleep(Duration::from_millis(350));
+    let am_off_before = mock.say_commands().len();
+    std::thread::sleep(Duration::from_millis(1600));
+    let am_stopped = mock
+        .say_commands()
+        .iter()
+        .skip(am_off_before)
+        .all(|c| !c.contains("AutoMessage e2e ping"));
+    c.check(
+        "Auto-Message sends its saved message every interval on the chosen channel and stops when disabled",
+        am_ok && am_count >= 2 && am_stopped,
+        format!("sent={am_count} stopped={am_stopped}"),
+    );
 
     // ---- 13. restart: the feed is cleared, old log lines are not replayed -------------
     let _ = handle.tx.send(EngineMsg::Ui(UiCmd::Shutdown));

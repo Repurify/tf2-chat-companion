@@ -111,7 +111,53 @@ impl DomTracker {
         }
     }
 
-    /// Records one killfeed kill (never call for team kills, suicides or "world" deaths).
+    /// Force-marks `dominator` -> `victim` as dominating, used when the local player's exact
+    /// domination is confirmed by the `Game.Domination` sound cue (this also covers
+    /// assist-only dominations the console killfeed cannot see yet). Returns the event only when
+    /// the relation was not already tracked, so callers can avoid posting a duplicate line.
+    pub fn force_domination(&mut self, dominator: &str, victim: &str) -> Option<DomEvent> {
+        let (d, v) = (dominator.trim(), victim.trim());
+        if d.is_empty() || v.is_empty() || d.eq_ignore_ascii_case(v) {
+            return None;
+        }
+        let key = (d.to_string(), v.to_string());
+        if self.dominated.contains(&key) {
+            return None;
+        }
+        self.dominated.insert(key.clone());
+        self.counts.insert(key, 4);
+        self.counts.insert((v.to_string(), d.to_string()), 0);
+        let total = self.dominated.iter().filter(|(dom, _)| dom == d).count() as u32;
+        Some(DomEvent::Domination { dominator: d.to_string(), victim: v.to_string(), total })
+    }
+
+    /// Force-clears a domination when the local player's exact revenge is confirmed by the
+    /// `Game.Revenge` sound cue. Always returns the event: the sound is authoritative even if
+    /// the killfeed tracker never learned the original domination (e.g. it was built from
+    /// assists that have not flushed from the demo yet).
+    pub fn force_revenge(&mut self, avenger: &str, former_dominator: &str) -> Option<DomEvent> {
+        let (a, f) = (avenger.trim(), former_dominator.trim());
+        if a.is_empty() || f.is_empty() || a.eq_ignore_ascii_case(f) {
+            return None;
+        }
+        self.dominated.remove(&(f.to_string(), a.to_string()));
+        self.counts.insert((f.to_string(), a.to_string()), 0);
+        Some(DomEvent::Revenge { avenger: a.to_string(), former_dominator: f.to_string() })
+    }
+
+    /// Clears `dominator` -> `victim` when the local player is the victim of an enemy revenge
+    /// kill (the enemy's `Game.Revenge` cue).
+    pub fn clear_domination(&mut self, dominator: &str, victim: &str) -> bool {
+        let (d, v) = (dominator.trim(), victim.trim());
+        if d.is_empty() || v.is_empty() {
+            return false;
+        }
+        self.dominated.remove(&(d.to_string(), v.to_string()))
+    }
+
+    /// Records one killfeed kill (never call for team kills, suicides or pure `World killed ...`
+    /// deaths). Player-credited environment kills (`Name killed Victim with world.`) DO count:
+    /// the server credits that player and runs CalcDominationAndRevenge for them.
     pub fn on_kill(&mut self, killer: &str, victim: &str) -> Option<DomEvent> {
         let (k, v) = (killer.trim(), victim.trim());
         if k.is_empty() || v.is_empty() || k.eq_ignore_ascii_case(v) {
@@ -291,5 +337,35 @@ mod tests {
             assert!(d.on_kill("A", "A").is_none());
         }
         assert!(d.dominates("A").is_empty());
+    }
+
+    #[test]
+    fn sound_cue_force_helpers_cover_assist_only_events() {
+        let mut d = DomTracker::default();
+        // An assist-only domination the killfeed counters never saw: sound cue force-inserts it.
+        assert_eq!(
+            d.force_domination("Me", "Victim"),
+            Some(DomEvent::Domination { dominator: "Me".into(), victim: "Victim".into(), total: 1 })
+        );
+        assert!(d.is_dominating("Me", "Victim"));
+        // Second confirmation is a no-op (prevents duplicate announcements).
+        assert!(d.force_domination("Me", "Victim").is_none());
+
+        // Assist revenge: relation existed from assists the tracker never counted.
+        let mut d2 = DomTracker::default();
+        d2.apply_exact_flags("Victim", "Me", None, 0x1);
+        assert!(d2.is_dominating("Victim", "Me"));
+        assert_eq!(
+            d2.force_revenge("Me", "Victim"),
+            Some(DomEvent::Revenge { avenger: "Me".into(), former_dominator: "Victim".into() })
+        );
+        assert!(!d2.is_dominating("Victim", "Me"));
+
+        // Enemy revenge on us clears our domination on them.
+        let mut d3 = DomTracker::default();
+        d3.apply_exact_flags("Me", "Enemy", None, 0x1);
+        assert!(d3.is_dominating("Me", "Enemy"));
+        assert!(d3.clear_domination("Me", "Enemy"));
+        assert!(!d3.is_dominating("Me", "Enemy"));
     }
 }

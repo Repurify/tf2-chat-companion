@@ -4,6 +4,7 @@
 //! keys are DPAPI-encrypted for the current Windows user; they are never written in clear
 //! text and never logged.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,30 @@ fn default_history_max() -> usize {
     2000
 }
 
+/// One saved Auto-Message entry: a fixed message sent repeatedly on a channel.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AutoMessage {
+    /// Stable id used by the engine's timer map (UI assigns max+1 for new rows).
+    #[serde(default)]
+    pub id: u64,
+    /// Whether this entry is currently sending.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Message text; sent as typed (trimmed). Empty entries are skipped.
+    #[serde(default)]
+    pub text: String,
+    /// Repeat interval in seconds (clamped to >= 1).
+    #[serde(default = "default_auto_msg_interval")]
+    pub interval_secs: u64,
+    /// "public" | "team" | "party".
+    #[serde(default = "default_trash_channel")]
+    pub channel: String,
+}
+
+fn default_auto_msg_interval() -> u64 {
+    60
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppConfig {
     // ---- TF2 integration ----
@@ -143,7 +168,10 @@ pub struct AppConfig {
     /// Send a short trash-talk line when the killfeed shows the local player got a kill.
     #[serde(default)]
     pub trash_talk: bool,
-    /// Channel trash talk lines go to: "public" (default), "team" or "party".
+    /// Face-only kill chat (/faces): kaomoji face + action word, mutually exclusive with trash_talk.
+    #[serde(default)]
+    pub faces: bool,
+    /// Channel trash talk / faces lines go to: "public" (default), "team" or "party".
     #[serde(default = "default_trash_channel")]
     pub trash_talk_channel: String,
     /// Optional custom trash-talk lines, one per line. `{name}` = victim's name. When empty the
@@ -151,10 +179,17 @@ pub struct AppConfig {
     #[serde(default)]
     pub trash_talk_custom: String,
 
+    // ---- Auto-Message tab: saved messages sent on a repeating timer ----
+    #[serde(default)]
+    pub auto_messages: Vec<AutoMessage>,
+
     // ---- Auto death excuses (/deathsay) ----
     /// Send a creative death excuse when the killfeed shows the local player died.
     #[serde(default)]
     pub death_say: bool,
+    /// Face-only death chat (/deathsay-faces): kaomoji face + word instead of an excuse line.
+    #[serde(default)]
+    pub death_say_faces: bool,
     /// Channel death excuses go to: "public" (default), "team" or "party".
     #[serde(default = "default_trash_channel")]
     pub death_say_channel: String,
@@ -215,6 +250,18 @@ pub struct AppConfig {
     /// Show the Killfeed tab (live console killfeed + demo-derived assists/flags).
     #[serde(default)]
     pub killfeed_tab: bool,
+    /// Show the Players tab and activate the player ignore list below.
+    #[serde(default)]
+    pub ignore_tab: bool,
+    /// Players to ignore in auto trash talk / death excuses: names or SteamIDs, one per line.
+    #[serde(default)]
+    pub ignore_list: String,
+    /// User-assigned aliases for the Players scoreboard: SteamID3 ("U:1:...") → custom label.
+    #[serde(default)]
+    pub player_aliases: BTreeMap<String, String>,
+    /// Party-chat notice when a player with a custom alias joins (custom aliases only, never history).
+    #[serde(default = "default_true")]
+    pub alias_join_announce: bool,
     #[serde(default = "default_dedupe")]
     pub dedupe_window_ms: u64,
     #[serde(default = "default_echo_window")]
@@ -255,9 +302,12 @@ impl Default for AppConfig {
             morse_auto: true,
             morse_relay: true,
             trash_talk: false,
+            faces: false,
             trash_talk_channel: default_trash_channel(),
             trash_talk_custom: String::new(),
+            auto_messages: Vec::new(),
             death_say: false,
+            death_say_faces: false,
             death_say_channel: default_trash_channel(),
             death_say_custom: String::new(),
             encryption_key_dpapi: None,
@@ -277,6 +327,10 @@ impl Default for AppConfig {
             own_name: String::new(),
             ensure_console_logging: true,
             killfeed_tab: false,
+            ignore_tab: false,
+            ignore_list: String::new(),
+            player_aliases: BTreeMap::new(),
+            alias_join_announce: true,
             dedupe_window_ms: default_dedupe(),
             echo_suppress_window_ms: default_echo_window(),
             history_max: default_history_max(),

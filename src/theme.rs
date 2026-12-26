@@ -207,6 +207,9 @@ pub fn visuals() -> egui::Visuals {
     v.extreme_bg_color = Color32::from_rgb(0x12, 0x14, 0x18);
     v.faint_bg_color = Color32::from_rgb(0x1B, 0x1E, 0x24);
     v.override_text_color = Some(TEXT);
+    // Hint/placeholder text is gray_out(TEXT) blended toward this colour: keep it dark so an
+    // empty input box never looks already filled in.
+    v.widgets.noninteractive.weak_bg_fill = BG;
     v.selection.bg_fill = ACCENT.gamma_multiply(0.35);
     v.selection.stroke = Stroke::new(1.0, ACCENT);
     v.window_stroke = Stroke::new(1.0, BORDER);

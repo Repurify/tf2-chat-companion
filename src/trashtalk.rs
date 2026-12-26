@@ -1106,6 +1106,108 @@ const NO_VICTIM: &[&str] = &[
     "stormtrooper aim.",
 ];
 
+/// Short classic lines that define the trash-talk voice (ez / ur bad / cry noob / scrub ...).
+/// Chosen often and picked pseudo-randomly so the iconic lines actually show up in matches
+/// instead of being buried at the end of the big generic rotation.
+const CORE_LINES: &[&str] = &[
+    "ez.",
+    "ez ez.",
+    "ez kid.",
+    "ez noob.",
+    "ez noobs.",
+    "ez clap.",
+    "ez game.",
+    "ez win.",
+    "ez frag.",
+    "ez pick.",
+    "ez kill.",
+    "ez ez {name}.",
+    "ez {name}.",
+    "ez kid, {name}.",
+    "ez noob, {name}.",
+    "ez clap, {name}.",
+    "ez dodge, {name}.",
+    "ez read, {name}.",
+    "too easy, {name}.",
+    "ur bad.",
+    "ur bad, {name}.",
+    "bad kid.",
+    "bad kid, {name}.",
+    "cry noob.",
+    "cry noob, {name}.",
+    "cry about it.",
+    "cry more.",
+    "cry harder.",
+    "cry me a river, {name}.",
+    "pleb.",
+    "pleb, {name}.",
+    "scrub.",
+    "scrub, {name}.",
+    "get rekt.",
+    "get rekt, {name}.",
+    "rekt.",
+    "pwned.",
+    "owned.",
+    "destroyed.",
+    "diffed.",
+    "hold this L.",
+    "L.",
+    "L + ratio.",
+    "stay free.",
+    "u mad?",
+    "cope.",
+    "cope harder.",
+    "seethe.",
+    "malding.",
+    "skill issue, {name}.",
+    "skill issue.",
+    "git gud.",
+    "L2P.",
+    "QQ.",
+    "uninstall.",
+    "delete the game.",
+    "sit.",
+    "sit down, {name}.",
+    "next.",
+    "free kill.",
+    "gg no re.",
+    "gg ez.",
+    "no diff.",
+    "zero diff.",
+    "aim diff.",
+    "one tap.",
+    "free.",
+    "so bad.",
+    "so free.",
+    "embarrassing, {name}.",
+    "that was free, {name}.",
+    "back to spawn, {name}.",
+    "try again, {name}.",
+    "stay mad, {name}.",
+    "cope, {name}.",
+    "get good, {name}.",
+    "ur trash, {name}.",
+    "ur awful, {name}.",
+    "ez mode.",
+    "easy farm.",
+];
+
+/// Deterministic integer mixer: `seq` still reproduces the same sequence in tests, but the
+/// order is shuffled like a deck instead of walking the pool in table order.
+fn mix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+fn pick_index(seq: u64, salt: u64, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    (mix64(seq ^ salt) as usize) % len
+}
+
 /// Folds common accented Latin characters to ASCII; other non-ASCII characters are dropped by
 /// `ascii_clean`. TF2 chat is fine with Unicode, but community servers (e.g. UGC) run a
 /// non-ASCII chat filter that blocks the whole message - trash talk names must stay pure ASCII.
@@ -1195,36 +1297,56 @@ pub fn render(template: &str, victim: &str) -> String {
 
 /// Returns the trash-talk line for kill number `seq`.
 ///
-/// Even kills pick a pool by what happened: headshot -> HEADSHOT_LINES, other crit ->
-/// CRIT_LINES, then a weapon-specific pool (WEAPON_LINES by killfeed weapon token), then the
-/// class pool from the weapon (CLASS_LINES). Odd kills use the generic pool. `custom` (user
-/// lines from Settings, one per entry) replaces all of it; `{name}` works there too.
+/// Headshots and crits always use their specific pools. Otherwise a weapon/class-specific
+/// pool is used about half the time, the short classic `CORE_LINES` (ez / ur bad / cry noob ...)
+/// about a third, and the large WITH_VICTIM/NO_VICTIM pool the rest. Picks are shuffled with
+/// `seq` via `mix64` instead of walking the tables in order. `custom` replaces all of it.
 pub fn line_for(victim: &str, style: KillStyle, seq: u64, custom: &[String]) -> String {
     let custom: Vec<&String> = custom.iter().filter(|l| !l.trim().is_empty()).collect();
     if !custom.is_empty() {
         let pick = custom[(seq as usize) % custom.len()];
         return render(pick, victim);
     }
-    if seq % 2 == 0 {
-        let slot = (seq / 2) as usize;
+    if seq == 0 {
+        // First kill of the session keeps the original deterministic pick (also anchors tests).
         if style.headshot {
-            return render(HEADSHOT_LINES[slot % HEADSHOT_LINES.len()], victim);
+            return render(HEADSHOT_LINES[0], victim);
         }
         if style.crit {
-            return render(CRIT_LINES[slot % CRIT_LINES.len()], victim);
+            return render(CRIT_LINES[0], victim);
         }
         if let Some(pool) = weapon_pool(style.weapon) {
-            return render(pool[slot % pool.len()], victim);
+            return render(pool[0], victim);
         }
         if let Some(cls) = style.class {
             if let Some((_, pool)) = CLASS_LINES.iter().find(|(c, _)| *c == cls) {
-                return render(pool[slot % pool.len()], victim);
+                return render(pool[0], victim);
             }
         }
+        return render(WITH_VICTIM[0], victim);
     }
-    let s = seq as usize;
+    if style.headshot {
+        return render(HEADSHOT_LINES[pick_index(seq, 0x51ED_270B, HEADSHOT_LINES.len())], victim);
+    }
+    if style.crit {
+        return render(CRIT_LINES[pick_index(seq, 0xC2B2_AE3D, CRIT_LINES.len())], victim);
+    }
+    let ctx_pool: Option<&'static [&'static str]> = weapon_pool(style.weapon).or_else(|| {
+        style
+            .class
+            .and_then(|cls| CLASS_LINES.iter().find(|(c, _)| *c == cls).map(|(_, p)| *p))
+    });
+    if let Some(pool) = ctx_pool {
+        if mix64(seq ^ 0xA076_1D64_78BD_642F) % 100 < 50 {
+            return render(pool[pick_index(seq, 0xE703_7ED1_A0B4_28DB, pool.len())], victim);
+        }
+    }
+    let core_chance = if ctx_pool.is_some() { 32 } else { 62 };
+    if mix64(seq ^ 0x8EBC_6AF0_9C88_C6E3) % 100 < core_chance {
+        return render(CORE_LINES[pick_index(seq, 0x5899_65CD_3A9C_2B4B, CORE_LINES.len())], victim);
+    }
     let total = WITH_VICTIM.len() + NO_VICTIM.len();
-    let pick = s % total;
+    let pick = pick_index(seq, 0x1D8E_4E27_C47D_124F, total);
     if pick < WITH_VICTIM.len() {
         render(WITH_VICTIM[pick], victim)
     } else {
@@ -1517,9 +1639,18 @@ mod tests {
         );
         // body-shot sniper lines must not claim a headshot
         assert!(!l.to_lowercase().contains("headshot") && !l.to_lowercase().contains("zigzag"), "{l}");
-        // odd seq -> generic pool
+        // later kills are shuffled across the class, core and generic pools
         let g = line_for("Bob", plain(Some("sniper")), 1, &[]);
-        assert!(g.to_lowercase().contains("bob") || NO_VICTIM.iter().any(|t| *t == g.as_str()), "{g}");
+        assert!(!g.is_empty() && g.is_ascii(), "{g}");
+        let mut saw_core = false;
+        for s in 1..200u64 {
+            let l = line_for("Bob", plain(Some("sniper")), s, &[]);
+            if CORE_LINES.iter().any(|t| render(t, "Bob") == l) {
+                saw_core = true;
+                break;
+            }
+        }
+        assert!(saw_core, "CORE_LINES (ez / ur bad ...) should appear in the rotation");
     }
 
     #[test]
@@ -1600,14 +1731,28 @@ mod tests {
             seen.insert(l.clone());
         }
         assert!(seen.len() >= 35, "expected varied lines, got {}", seen.len());
-        for (cls, pool) in CLASS_LINES {
-            for (i, t) in pool.iter().enumerate() {
-                let st = plain(Some(cls));
-                let l = line_for("SomeLongVictimNameHere", st, (i as u64) * 2, &[]);
+        for (_, pool) in CLASS_LINES {
+            for t in *pool {
+                let l = render(t, "SomeLongVictimNameHere");
                 assert!(l.chars().count() <= 100, "too long: {l}");
-                assert!(render(t, "SomeLongVictimNameHere").chars().count() <= 100, "{t}");
+                assert!(l.is_ascii(), "non-ascii template: {l}");
             }
         }
+        let mut saw_core = false;
+        let mut saw_context = false;
+        for i in 1..80u64 {
+            let l = line_for("SomeLongVictimNameHere", plain(Some("sniper")), i, &[]);
+            assert!(l.chars().count() <= 100, "too long: {l}");
+            let needle = l.replace(", SomeLongVictimNa...", "").replace(", SomeLongVictimNa...", "");
+            let _ = needle;
+            if CORE_LINES.iter().any(|t| render(t, "SomeLongVictimNameHere") == l) {
+                saw_core = true;
+            }
+            if CLASS_LINES.iter().any(|(c, p)| *c == "sniper" && p.iter().any(|t| render(t, "SomeLongVictimNameHere") == l)) {
+                saw_context = true;
+            }
+        }
+        assert!(saw_core && saw_context, "expected both core and class pools in the rotation");
         for (_, pool) in WEAPON_LINES {
             for t in *pool {
                 let l = render(t, "SomeLongVictimNameHere");
