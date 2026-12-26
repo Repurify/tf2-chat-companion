@@ -28,7 +28,6 @@ pub mod selftest;
 pub mod sys;
 mod weapon_tokens;
 pub mod theme;
-pub mod faces;
 pub mod trashtalk;
 pub mod deathsay;
 pub mod translate;

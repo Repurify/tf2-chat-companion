@@ -1531,8 +1531,6 @@ impl App {
                 ("/advance <message>", "Rewrite the message in absurdly advanced, pseudo-intellectual wording (offline rewriter, no AI) and send it publicly - e.g. /advance gg → a consummate manifestation of sportsmanlike conduct"),
                 ("/oldeng <message>", "Rewrite the message in medieval English (thou, art, doth, prithee, gramercy) and send it publicly - e.g. /oldeng hello friend → good morrow, good fellow"),
                 ("/trashtalk", "Auto trash talk: after each kill you get (read from the TF2 killfeed), a trash-talk line is sent to public chat. Quick bursts are grouped: 4+ kills in a row → one group line naming the victims (e.g. \"4 in a row: A, B, C, D. sit down, all of you.\"), 3+ kills with a crit or one-shot in the mix → a crit group line; otherwise one line per kill. DOMINATION: the 4th unanswered kill on the same victim (TF2's own domination rule) posts a domination line instead of the normal one (71 lines, e.g. \"domination on X. that's 4. sit down.\"); killing someone who was dominating you is REVENGE and posts a revenge line (24 lines). Lines are sent on the next engine tick (instant, same as death say) and queued, so a chat rate limit only delays them (never drops). /trashtalk toggles it, /trashtalk on | off sets it explicitly; add -team or -party to pick the channel (e.g. /trashtalk-team, /trashtalk-party off)"),
-                ("/trashtalk-faces [on|off]", "Face flag for /trashtalk: after each kill/domination/revenge it sends ONLY a kaomoji face + action word — e.g. \"(⌐■_■) clapped\", \"ಠ_ಠ dominated\", \"(¬‿¬) avenged\" — no victim name, no sentence. ~140 face+word pairs shuffled across kill / headshot / crit / domination / revenge / multikill pools. Enabling it turns plain /trashtalk off, and /trashtalk on turns the faces flag off (confirmations: [Auto Trash Talk Off] / [Auto Trash Talk Faces On]). Channel suffixes work in either order: /trashtalk-faces-party, /trashtalk-party-faces, -team, -public."),
-                ("/deathsay-faces [on|off]", "Face flag for /deathsay: when you die it sends ONLY a kaomoji face + death word — e.g. \"(T_T) died\", \"(x_x) folded\", \"(°ロ°) deleted\" — no killer name, no excuse sentence. Enabling it disables plain /deathsay and vice versa ([Auto Death Excuses Faces On] / [Auto Death Excuses Off]). /deathsay-faces-party etc. work too."),
                 ("/deathsay", "Auto death excuses: when the TF2 killfeed shows YOU died, a creative excuse is posted to public chat — {name} is the killer, {weapon} is what got you (e.g. \"{name}, y-y-you're hacking!\", \"CAN YOU PLEASE KICK {name} HES CHEATING\", \"lag. definitely lag.\"). /deathsay toggles it, /deathsay on | off sets it explicitly; add -team or -party for the channel. 182 built-in lines; custom lines in Settings → Death say → My lines"),
                 ("/decode <morse>", "Decode Morse code and show the text (nothing is sent)"),
                 ("/encrypt <message>", "Encrypt with your shared key and send an ENC1 token. If the token is too long for one TF2 chat line it is split into two or more ENC1 tokens (one chat message each) — every token decrypts on its own"),
@@ -1802,14 +1800,7 @@ impl App {
                 ui.checkbox(&mut self.draft.morse_relay, "Relay decoded Morse");
             });
             label_row(ui, "Trash talk", |ui| {
-                let tt = ui.checkbox(&mut self.draft.trash_talk, "Auto trash talk after my kills");
-                if tt.changed() && self.draft.trash_talk {
-                    self.draft.faces = false;
-                }
-                let kz = ui.checkbox(&mut self.draft.faces, "Trash talk faces: face + word instead of lines (turns line trash talk off)");
-                if kz.changed() && self.draft.faces {
-                    self.draft.trash_talk = false;
-                }
+                ui.checkbox(&mut self.draft.trash_talk, "Auto trash talk after my kills");
                 egui::ComboBox::from_id_salt("trash_channel")
                     .width(110.0)
                     .selected_text(self.draft.trash_talk_channel.clone())
@@ -1830,19 +1821,12 @@ impl App {
             });
             ui.add(
                 egui::Label::new(faint(
-                    "When the killfeed shows you got a kill, posts a trash-talk line (905 single-kill + 71 domination + 24 revenge lines + 20 group lines). Mutually exclusive with the faces tick (/trashtalk-faces): ticking that sends ONLY a kaomoji face + action word (e.g. (⌐■_■) clapped) instead, and unticks trash talk. Headshots and crits use their specific pools; other kills are shuffled between weapon/class pools, the short classic pool (ez, ez kid, ez noob, ur bad, cry noob, pleb, scrub, bad kid, rekt, pwned, L2P, QQ, gg no re, ...) and the big generic pool - no fixed order. The 4th unanswered kill on the same victim is a domination (TF2's rule) and posts a domination line instead; killing someone who was dominating you is revenge and posts a revenge line. 4+ quick kills → one group line naming everyone; 3+ with a crit or one-shot → crit group line; otherwise one line per kill. Group thresholds post immediately; single lines are sent on the next engine tick (instant, same as death say), queued so chat rate limits only delay them. Names are ASCII-folded ('...' instead of ellipsis, other unicode dropped) so non-ASCII chat filters never block the line. Custom lines above replace the pools ({name} = victim). Toggle in game: /trashtalk on | off, /trashtalk-faces on | off; /deathsay on | off, /deathsay-faces on | off. Enabling a faces flag disables its plain mode and vice versa. Add -team / -party for the channel.",
+                    "When the killfeed shows you got a kill, posts a trash-talk line (905 single-kill + 71 domination + 24 revenge + 20 group lines). Headshots and crits use their specific pools; other kills are shuffled between weapon/class pools, the short classic pool (ez, ez kid, ez noob, ur bad, cry noob, pleb, scrub, bad kid, rekt, pwned, L2P, QQ, gg no re, ...) and the big generic pool - no fixed order. The 4th unanswered kill on the same victim is a domination (TF2's rule) and posts a domination line instead; killing someone who was dominating you is revenge and posts a revenge line. 4+ quick kills → one group line naming everyone; 3+ with a crit or one-shot → crit group line; otherwise one line per kill. Group thresholds post immediately; single lines are sent on the next engine tick (instant, same as death say), queued so chat rate limits only delay them. Names are ASCII-folded ('...' instead of ellipsis, other unicode dropped) so non-ASCII chat filters never block the line. Custom lines above replace the pools ({name} = victim). Toggle in game: /trashtalk on | off, /deathsay on | off. Add -team / -party for the channel.",
                 ))
                 .wrap(),
             );
             label_row(ui, "Death say", |ui| {
-                let ds = ui.checkbox(&mut self.draft.death_say, "Auto death excuses when I die");
-                if ds.changed() && self.draft.death_say {
-                    self.draft.death_say_faces = false;
-                }
-                let dsf = ui.checkbox(&mut self.draft.death_say_faces, "Death say faces: face + word instead of excuses (turns excuses off)");
-                if dsf.changed() && self.draft.death_say_faces {
-                    self.draft.death_say = false;
-                }
+                ui.checkbox(&mut self.draft.death_say, "Auto death excuses when I die");
                 egui::ComboBox::from_id_salt("death_say_channel")
                     .width(110.0)
                     .selected_text(self.draft.death_say_channel.clone())

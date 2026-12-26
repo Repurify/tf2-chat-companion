@@ -168,10 +168,7 @@ pub struct AppConfig {
     /// Send a short trash-talk line when the killfeed shows the local player got a kill.
     #[serde(default)]
     pub trash_talk: bool,
-    /// Face-only kill chat (/faces): kaomoji face + action word, mutually exclusive with trash_talk.
-    #[serde(default)]
-    pub faces: bool,
-    /// Channel trash talk / faces lines go to: "public" (default), "team" or "party".
+    /// Channel trash talk lines go to: "public" (default), "team" or "party".
     #[serde(default = "default_trash_channel")]
     pub trash_talk_channel: String,
     /// Optional custom trash-talk lines, one per line. `{name}` = victim's name. When empty the
@@ -187,9 +184,6 @@ pub struct AppConfig {
     /// Send a creative death excuse when the killfeed shows the local player died.
     #[serde(default)]
     pub death_say: bool,
-    /// Face-only death chat (/deathsay-faces): kaomoji face + word instead of an excuse line.
-    #[serde(default)]
-    pub death_say_faces: bool,
     /// Channel death excuses go to: "public" (default), "team" or "party".
     #[serde(default = "default_trash_channel")]
     pub death_say_channel: String,
@@ -302,12 +296,10 @@ impl Default for AppConfig {
             morse_auto: true,
             morse_relay: true,
             trash_talk: false,
-            faces: false,
             trash_talk_channel: default_trash_channel(),
             trash_talk_custom: String::new(),
             auto_messages: Vec::new(),
             death_say: false,
-            death_say_faces: false,
             death_say_channel: default_trash_channel(),
             death_say_custom: String::new(),
             encryption_key_dpapi: None,

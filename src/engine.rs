@@ -1112,14 +1112,6 @@ impl Engine {
     fn apply_config(&mut self, mut new_cfg: AppConfig) {
         let old = self.cfg.clone();
         let old_path = old.console_log_path();
-        // /faces and /trashtalk are mutually exclusive; if both arrive from a config file or
-        // an old UI draft, face-only mode wins.
-        if new_cfg.faces && new_cfg.trash_talk {
-            new_cfg.trash_talk = false;
-        }
-        if new_cfg.death_say_faces && new_cfg.death_say {
-            new_cfg.death_say = false;
-        }
         self.cfg = new_cfg;
         if let Ok(mut d) = self.live_dir.lock() {
             *d = self.cfg.console_log_path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -2244,9 +2236,7 @@ impl Engine {
                     | Command::Advance { .. }
                     | Command::OldEng { .. }
                     | Command::TrashTalk { .. }
-                    | Command::TrashTalkFaces { .. }
                     | Command::DeathSay { .. }
-                    | Command::DeathSayFaces { .. }
                     | Command::Help => {
                         self.dbg(&format!("chat command from own player in {} chat: {}", m.channel.as_str(), trimmed));
                         self.on_user_input(&cmd_text);
@@ -2915,24 +2905,12 @@ impl Engine {
                 self.set_notice(format!("Medieval → {}: {}", ch.label(), preview_of(&out_text, 80)), false);
             }
             Command::TrashTalk { on, channel } => {
-                // Bare /trashtalk: if ANY kill-chat variant (plain or faces) is on, turn the
-                // active one off. Only when both are off does it turn plain trash talk on.
-                let now_on = on.unwrap_or(!(self.cfg.trash_talk || self.cfg.faces));
+                let now_on = on.unwrap_or(!self.cfg.trash_talk);
                 self.set_trashtalk(now_on, channel);
             }
-            Command::TrashTalkFaces { on, channel } => {
-                let now_on = on.unwrap_or(!self.cfg.faces);
-                self.set_trashtalk_faces(now_on, channel);
-            }
             Command::DeathSay { on, channel } => {
-                // Same toggle rule as /trashtalk: bare /deathsay disables whichever death-say
-                // variant (plain or faces) is active; only enables plain when both are off.
-                let now_on = on.unwrap_or(!(self.cfg.death_say || self.cfg.death_say_faces));
+                let now_on = on.unwrap_or(!self.cfg.death_say);
                 self.set_death_say(now_on, channel);
-            }
-            Command::DeathSayFaces { on, channel } => {
-                let now_on = on.unwrap_or(!self.cfg.death_say_faces);
-                self.set_death_say_faces(now_on, channel);
             }
             Command::Decode { text } => match morse::decode(&text) {
                 Ok(decoded) => {
@@ -3244,20 +3222,9 @@ impl Engine {
         }
     }
 
-    /// Turns plain auto trash talk on/off (and optionally switches its channel). Enabling plain
-    /// trash talk disables the `/trashtalk-faces` flag mode so the two never run together.
+    /// Turns auto trash talk on/off (and optionally switches its channel).
     fn set_trashtalk(&mut self, on: bool, channel: Option<String>) {
-        let faces_was_on = self.cfg.faces;
-        if on {
-            self.cfg.trash_talk = true;
-            self.cfg.faces = false;
-        } else {
-            self.cfg.trash_talk = false;
-            if faces_was_on {
-                // /trashtalk off turns kill chat fully off, including a faces flag.
-                self.cfg.faces = false;
-            }
-        }
+        self.cfg.trash_talk = on;
         let confirm_ch = channel.clone();
         if let Some(c) = channel {
             if let Some(ch) = Channel::from_str(&c) {
@@ -3270,58 +3237,11 @@ impl Engine {
                 format!("Trash talk ON - after every kill you get, a short line is sent to {}. Type /trashtalk off to stop.", ch.label()),
                 false,
             );
-            if faces_was_on {
-                self.dbg("trash talk faces OFF (replaced by plain trash talk)");
-                self.chat_confirm("Auto Trash Talk Faces Off", confirm_ch.as_deref());
-            }
         } else {
             self.set_notice("Trash talk OFF", false);
-            if faces_was_on {
-                self.chat_confirm("Auto Trash Talk Faces Off", confirm_ch.as_deref());
-                self.dbg(&format!("trash talk faces OFF -> {}", ch.as_str()));
-                return;
-            }
         }
         self.dbg(&format!("trash talk {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
         self.chat_confirm(if on { "Auto Trash Talk On" } else { "Auto Trash Talk Off" }, confirm_ch.as_deref());
-    }
-
-    /// Turns the `/trashtalk-faces` flag mode on/off. Enabling it turns plain `/trashtalk` off;
-    /// a kill then posts only a kaomoji face + action word (never a sentence).
-    fn set_trashtalk_faces(&mut self, on: bool, channel: Option<String>) {
-        let trash_was_on = self.cfg.trash_talk;
-        if on {
-            self.cfg.trash_talk = false;
-            self.cfg.faces = true;
-        } else {
-            self.cfg.faces = false;
-        }
-        let confirm_ch = channel.clone();
-        if let Some(c) = channel {
-            if let Some(ch) = Channel::from_str(&c) {
-                self.cfg.trash_talk_channel = ch.as_str().to_string();
-            }
-        }
-        let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
-        if on {
-            self.set_notice(
-                format!("Trash talk faces ON - after every kill you get, a face + action word is sent to {}. Type /trashtalk-faces off to stop.", ch.label()),
-                false,
-            );
-            if trash_was_on {
-                self.dbg("trash talk OFF (replaced by faces flag)");
-                self.chat_confirm("Auto Trash Talk Off", confirm_ch.as_deref());
-            }
-        } else {
-            self.set_notice("Trash talk faces OFF", false);
-        }
-        self.dbg(&format!("trash talk faces {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
-        self.chat_confirm(if on { "Auto Trash Talk Faces On" } else { "Auto Trash Talk Faces Off" }, confirm_ch.as_deref());
-    }
-
-    /// True when either kill-chat mode is active.
-    fn kill_chat_active(&self) -> bool {
-        self.cfg.trash_talk || self.cfg.faces
     }
 
     /// Periodic Auto-Message entries: each enabled row with text and interval >= 1 s sends
@@ -3354,8 +3274,6 @@ impl Engine {
                     rt.next = now + interval;
                 }
                 if now >= rt.next {
-                    // Schedule from now (no catch-up burst after a stall) and skip the send
-                    // when we aren't connected to TF2.
                     rt.next = now + interval;
                     if self.rcon_state == RconState::Connected {
                         due = true;
@@ -3376,7 +3294,7 @@ impl Engine {
         }
     }
 
-    /// Flushes the pending trash-talk/faces burst almost instantly: a tiny 50 ms coalescing
+    /// Flushes the pending trash-talk burst almost instantly: a tiny 50 ms coalescing
     /// window (one engine tick) replaces the old 0.9 s delay, so single kills feel as fast as
     /// death say while kill lines from the same console burst still accumulate and group
     /// (4+ kills -> one group line; 3+ with a crit / one-shot -> a crit group line; otherwise
@@ -3400,38 +3318,6 @@ impl Engine {
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
             .collect();
-        if self.cfg.faces {
-            // Face-only mode ignores custom trash-talk lines: every kill gets a kaomoji + word.
-            if n >= 4 || (n >= 3 && crit_like) {
-                let seq = self.trash_talk_seq;
-                self.trash_talk_seq = seq.wrapping_add(1);
-                let msg = crate::faces::burst_line(seq, crit_like);
-                self.dbg(&format!(
-                    "killfeed: burst of {n} kills (crit/one-shot={crit_like}) -> kaomoji: {msg}"
-                ));
-                self.send_plain_message(&msg, ch);
-            } else {
-                for k in kills {
-                    let seq = self.trash_talk_seq;
-                    self.trash_talk_seq = seq.wrapping_add(1);
-                    let style = crate::trashtalk::KillStyle {
-                        weapon: &k.weapon,
-                        class: k.class,
-                        crit: k.crit,
-                        headshot: k.headshot,
-                    };
-                    let msg = crate::faces::kill_line(style, seq);
-                    self.dbg(&format!(
-                        "killfeed: you killed {} ({}) -> kaomoji: {}",
-                        k.victim,
-                        k.class.unwrap_or("generic"),
-                        msg
-                    ));
-                    self.send_plain_message(&msg, ch);
-                }
-            }
-            return;
-        }
         if custom.is_empty() && (n >= 4 || (n >= 3 && crit_like)) {
             let seq = self.trash_talk_seq;
             self.trash_talk_seq = seq.wrapping_add(1);
@@ -3463,16 +3349,9 @@ impl Engine {
         }
     }
 
-    /// Turns plain auto death excuses on/off. Enabling plain disables `/deathsay-faces`.
+    /// Turns auto death excuses on/off (and optionally switches its channel).
     fn set_death_say(&mut self, on: bool, channel: Option<String>) {
-        let faces_was_on = self.cfg.death_say_faces;
-        if on {
-            self.cfg.death_say = true;
-            self.cfg.death_say_faces = false;
-        } else {
-            self.cfg.death_say = false;
-            self.cfg.death_say_faces = false;
-        }
+        self.cfg.death_say = on;
         let confirm_ch = channel.clone();
         if let Some(c) = channel {
             if let Some(ch) = Channel::from_str(&c) {
@@ -3485,49 +3364,11 @@ impl Engine {
                 format!("Death excuses ON - when the killfeed shows you died, a line is sent to {}. Type /deathsay off to stop.", ch.label()),
                 false,
             );
-            if faces_was_on {
-                self.chat_confirm("Auto Death Excuses Faces Off", confirm_ch.as_deref());
-            }
         } else {
             self.set_notice("Death excuses OFF", false);
-            if faces_was_on {
-                self.chat_confirm("Auto Death Excuses Faces Off", confirm_ch.as_deref());
-                return;
-            }
         }
         self.dbg(&format!("death say {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
         self.chat_confirm(if on { "Auto Death Excuses On" } else { "Auto Death Excuses Off" }, confirm_ch.as_deref());
-    }
-
-    /// Turns the `/deathsay-faces` flag mode on/off. Enabling turns plain `/deathsay` off.
-    fn set_death_say_faces(&mut self, on: bool, channel: Option<String>) {
-        let plain_was_on = self.cfg.death_say;
-        if on {
-            self.cfg.death_say = false;
-            self.cfg.death_say_faces = true;
-        } else {
-            self.cfg.death_say_faces = false;
-        }
-        let confirm_ch = channel.clone();
-        if let Some(c) = channel {
-            if let Some(ch) = Channel::from_str(&c) {
-                self.cfg.death_say_channel = ch.as_str().to_string();
-            }
-        }
-        let ch = Channel::from_str(&self.cfg.death_say_channel).unwrap_or(Channel::Public);
-        if on {
-            self.set_notice(
-                format!("Death excuses faces ON - when the killfeed shows you died, a face + word is sent to {}. Type /deathsay-faces off to stop.", ch.label()),
-                false,
-            );
-            if plain_was_on {
-                self.chat_confirm("Auto Death Excuses Off", confirm_ch.as_deref());
-            }
-        } else {
-            self.set_notice("Death excuses faces OFF", false);
-        }
-        self.dbg(&format!("death say faces {} -> {}", if on { "ON" } else { "OFF" }, ch.as_str()));
-        self.chat_confirm(if on { "Auto Death Excuses Faces On" } else { "Auto Death Excuses Faces Off" }, confirm_ch.as_deref());
     }
 
     /// True when auto chat lines about this player should be skipped (Players tab enabled and
@@ -3701,7 +3542,7 @@ impl Engine {
     /// killfeed prediction and the exact sound cue can both discover the same domination; this
     /// keeps the line single. Returns true when a line was posted.
     fn announce_domination(&mut self, victim: &str, source: &str) -> bool {
-        if !self.kill_chat_active() {
+        if !self.cfg.trash_talk {
             return false;
         }
         if self.is_ignored_player(victim) {
@@ -3718,15 +3559,10 @@ impl Engine {
         }
         let seq = self.dom_talk_seq;
         self.dom_talk_seq = seq.wrapping_add(1);
-        let msg = if self.cfg.faces {
-            crate::faces::domination_line(seq)
-        } else {
-            crate::trashtalk::domination_line(victim, seq)
-        };
+        let msg = crate::trashtalk::domination_line(victim, seq);
         let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
         self.dbg(&format!(
-            "killfeed: DOMINATION on {victim} ({source}) -> {}: {msg}",
-            if self.cfg.faces { "kaomoji" } else { "trash talk" }
+            "killfeed: DOMINATION on {victim} ({source}) -> trash talk: {msg}"
         ));
         self.send_plain_message(&msg, ch);
         self.trash_burst_last = Instant::now();
@@ -3736,7 +3572,7 @@ impl Engine {
 
     /// Revenge twin of `announce_domination`.
     fn announce_revenge(&mut self, former_dominator: &str, source: &str) -> bool {
-        if !self.kill_chat_active() {
+        if !self.cfg.trash_talk {
             return false;
         }
         if self.is_ignored_player(former_dominator) {
@@ -3755,15 +3591,10 @@ impl Engine {
         }
         let seq = self.revenge_seq;
         self.revenge_seq = seq.wrapping_add(1);
-        let msg = if self.cfg.faces {
-            crate::faces::revenge_line(seq)
-        } else {
-            crate::trashtalk::revenge_line(former_dominator, seq)
-        };
+        let msg = crate::trashtalk::revenge_line(former_dominator, seq);
         let ch = Channel::from_str(&self.cfg.trash_talk_channel).unwrap_or(Channel::Public);
         self.dbg(&format!(
-            "killfeed: REVENGE on {former_dominator} ({source}) -> {}: {msg}",
-            if self.cfg.faces { "kaomoji" } else { "trash talk" }
+            "killfeed: REVENGE on {former_dominator} ({source}) -> trash talk: {msg}"
         ));
         self.send_plain_message(&msg, ch);
         self.trash_burst_last = Instant::now();
@@ -3884,7 +3715,7 @@ impl Engine {
         } else {
             None
         };
-        if own_kill && self.kill_chat_active() {
+        if own_kill && self.cfg.trash_talk {
             match &dom_event {
                 Some(DomEvent::Domination { victim, .. }) => {
                     self.announce_domination(victim, "killfeed");
@@ -3927,36 +3758,27 @@ impl Engine {
             }
             return;
         }
-        if own_death && !own_kill && (self.cfg.death_say || self.cfg.death_say_faces) {
+        if own_death && !own_kill && self.cfg.death_say {
             if self.death_say_last.elapsed() < Duration::from_millis(2500) {
                 return;
             }
             self.death_say_last = Instant::now();
             let seq = self.death_say_seq;
             self.death_say_seq = seq.wrapping_add(1);
+            let custom: Vec<String> = self
+                .cfg
+                .death_say_custom
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            let msg = crate::deathsay::line_for(&k.killer, &k.weapon, seq, &custom);
             let ch = Channel::from_str(&self.cfg.death_say_channel).unwrap_or(Channel::Public);
-            if self.cfg.death_say_faces {
-                let msg = crate::faces::death_line(seq);
-                self.dbg(&format!(
-                    "killfeed: you died to {} with {} -> death faces: {}",
-                    k.killer, k.weapon, msg
-                ));
-                self.send_plain_message(&msg, ch);
-            } else {
-                let custom: Vec<String> = self
-                    .cfg
-                    .death_say_custom
-                    .lines()
-                    .map(|l| l.trim().to_string())
-                    .filter(|l| !l.is_empty())
-                    .collect();
-                let msg = crate::deathsay::line_for(&k.killer, &k.weapon, seq, &custom);
-                self.dbg(&format!(
-                    "killfeed: you died to {} with {} -> death excuse: {}",
-                    k.killer, k.weapon, msg
-                ));
-                self.send_plain_message(&msg, ch);
-            }
+            self.dbg(&format!(
+                "killfeed: you died to {} with {} -> death excuse: {}",
+                k.killer, k.weapon, msg
+            ));
+            self.send_plain_message(&msg, ch);
         }
     }
 

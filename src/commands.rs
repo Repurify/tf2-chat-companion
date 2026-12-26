@@ -97,14 +97,8 @@ pub enum Command {
     OldEng { text: String, channel: Option<String> },
     /// `/trashtalk [on|off]`, `/trashtalk-team` - toggle auto trash talk after own kills.
     TrashTalk { on: Option<bool>, channel: Option<String> },
-    /// `/trashtalk-faces [on|off]` (`-faces-team`, `-faces-party`, `-party-faces`): auto kill chat
-    /// with kaomoji face + action word instead of a sentence. Mutually exclusive with `/trashtalk`.
-    TrashTalkFaces { on: Option<bool>, channel: Option<String> },
     /// `/deathsay [on|off]`, `/deathsay-team` - toggle auto death excuses when the local player dies.
     DeathSay { on: Option<bool>, channel: Option<String> },
-    /// `/deathsay-faces [on|off]` - auto death chat with kaomoji face + death word instead of an
-    /// excuse sentence. Mutually exclusive with `/deathsay`.
-    DeathSayFaces { on: Option<bool>, channel: Option<String> },
     /// `/decode ....` - decode Morse locally, send nothing.
     Decode { text: String },
     /// `/encrypt text` - encrypt with the shared key and send the ENC1 token to the channel.
@@ -128,36 +122,6 @@ pub enum Command {
 pub const SUPPORTED_SHORT_COMMANDS: &[&str] =
     &["ru", "fr", "de", "es", "it", "pt", "pl", "tr", "ja", "ko", "zh", "ar", "nl", "sv", "uk", "en"];
 
-/// Parses a `-faces` flag on `/trashtalk` / `/deathsay`, optionally combined with a channel
-/// suffix in either order (`/trashtalk-faces`, `/trashtalk-faces-party`, `/trashtalk-party-faces`).
-/// Returns `(base, channel, faces)` only when a `-faces` flag is present.
-fn parse_face_flag_command(name: &str) -> Option<(String, Option<String>, bool)> {
-    let parts: Vec<&str> = name.split('-').collect();
-    if parts.len() < 2 {
-        return None;
-    }
-    let first = parts[0];
-    if !matches!(first, "trashtalk" | "trash" | "deathsay" | "death") {
-        return None;
-    }
-    let mut channel: Option<String> = None;
-    let mut faces = false;
-    for part in &parts[1..] {
-        if *part == "faces" {
-            faces = true;
-        } else if let Some(ch) = parse_channel_suffix(part) {
-            channel = Some(ch.to_string());
-        } else {
-            return None;
-        }
-    }
-    if faces {
-        Some((first.to_string(), channel, true))
-    } else {
-        None
-    }
-}
-
 pub fn parse(input: &str) -> Command {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -174,52 +138,27 @@ pub fn parse(input: &str) -> Command {
     let name = head.to_ascii_lowercase();
     let text = rest.to_string();
     // `/morse-team hello`, `/ru-party hi`, `/fr-public bonjour` -> base command + channel override.
-    // `/trashtalk-faces`, `/trashtalk-faces-party`, `/deathsay-party-faces` -> face-flag variants.
-    let (base, channel, face_flag) = if let Some((b, ch, f)) = parse_face_flag_command(&name) {
-        (b, ch, f)
-    } else {
-        let (b, ch) = match name.rsplit_once('-') {
-            Some((b, suffix)) => match parse_channel_suffix(suffix) {
-                Some(ch) => (b.to_string(), Some(ch.to_string())),
-                None => (name.clone(), None),
-            },
+    let (base, channel) = match name.rsplit_once('-') {
+        Some((b, suffix)) => match parse_channel_suffix(suffix) {
+            Some(ch) => (b.to_string(), Some(ch.to_string())),
             None => (name.clone(), None),
-        };
-        (b, ch, false)
+        },
+        None => (name.clone(), None),
     };
     match base.as_str() {
         "morse" => Command::Morse { text, channel },
         "advance" => Command::Advance { text, channel },
         "oldeng" | "medieval" => Command::OldEng { text, channel },
-        "trashtalk" | "trash" if face_flag => match text.trim().to_ascii_lowercase().as_str() {
-            "" | "toggle" => Command::TrashTalkFaces { on: None, channel },
-            "on" | "1" | "true" | "enable" | "start" => Command::TrashTalkFaces { on: Some(true), channel },
-            "off" | "0" | "false" | "disable" | "stop" => Command::TrashTalkFaces { on: Some(false), channel },
-            _ => Command::Unknown { name: head.to_string() },
-        },
         "trashtalk" | "trash" => match text.trim().to_ascii_lowercase().as_str() {
             "" | "toggle" => Command::TrashTalk { on: None, channel },
             "on" | "1" | "true" | "enable" | "start" => Command::TrashTalk { on: Some(true), channel },
             "off" | "0" | "false" | "disable" | "stop" => Command::TrashTalk { on: Some(false), channel },
             _ => Command::Unknown { name: head.to_string() },
         },
-        "deathsay" | "death" if face_flag => match text.trim().to_ascii_lowercase().as_str() {
-            "" | "toggle" => Command::DeathSayFaces { on: None, channel },
-            "on" | "1" | "true" | "enable" | "start" => Command::DeathSayFaces { on: Some(true), channel },
-            "off" | "0" | "false" | "disable" | "stop" => Command::DeathSayFaces { on: Some(false), channel },
-            _ => Command::Unknown { name: head.to_string() },
-        },
         "deathsay" | "death" => match text.trim().to_ascii_lowercase().as_str() {
             "" | "toggle" => Command::DeathSay { on: None, channel },
             "on" | "1" | "true" | "enable" | "start" => Command::DeathSay { on: Some(true), channel },
             "off" | "0" | "false" | "disable" | "stop" => Command::DeathSay { on: Some(false), channel },
-            _ => Command::Unknown { name: head.to_string() },
-        },
-        // Shortcut aliases for /trashtalk-faces (the flag form is the advertised command).
-        "faces" | "face" | "kaomoji" | "emote" | "emotes" => match text.trim().to_ascii_lowercase().as_str() {
-            "" | "toggle" => Command::TrashTalkFaces { on: None, channel },
-            "on" | "1" | "true" | "enable" | "start" => Command::TrashTalkFaces { on: Some(true), channel },
-            "off" | "0" | "false" | "disable" | "stop" => Command::TrashTalkFaces { on: Some(false), channel },
             _ => Command::Unknown { name: head.to_string() },
         },
         "encrypt" => Command::Encrypt { text, channel },
@@ -252,7 +191,7 @@ pub fn chat_help_lines() -> Vec<&'static str> {
         "[Help] /ru /fr /de /es /it /pt /pl /tr /ja /ko /zh /ar /nl /sv /uk /en <msg> - translate, send",
         "[Help] add -team / -party / -public to choose the channel; /languages lists all codes",
         "[Help] /detect /decode /morse /advance /oldeng /encrypt /decrypt <text>",
-        "[Help] /trashtalk /deathsay [on|off]; add -faces for face+word chat (/trashtalk-faces)",
+        "[Help] /trashtalk [on|off] auto killsay; /deathsay [on|off] auto death excuse",
         "[Help] /aliases - players in this match with known aliases",
         "[Help] /help - this list; sticky: +ru +morse +encrypt ... then -ru to stop",
     ]
@@ -286,17 +225,9 @@ pub fn help_text() -> String {
          /trashtalk          Toggle auto trash talk: after each kill you get, a short line is sent\n\
                              to public chat. /trashtalk on | off, or add -team / -party to\n\
                              pick the channel (e.g. /trashtalk-team, /trashtalk-party on).\n\
-         /trashtalk-faces    Face flag for /trashtalk: sends ONLY a kaomoji face + action word\n\
-                             (e.g. (⌐■_■) clapped, (ಠ_ಠ) dominated, (¬‿¬) avenged) instead of\n\
-                             a trash-talk sentence. /trashtalk-faces on | off, add -team /\n\
-                             -party in either order (-faces-party / -party-faces). Enabling\n\
-                             it disables plain /trashtalk, and vice versa.\n\
          /deathsay           Toggle auto death excuses: when the killfeed shows YOU died, a\n\
                              creative excuse ({{name}} = killer) is posted to public chat.\n\
                              /deathsay on | off, -team / -party suffixes work too.\n\
-         /deathsay-faces     Face flag for /deathsay: sends ONLY a kaomoji face + death word\n\
-                             (e.g. (T_T) died, (x_x) folded) instead of an excuse sentence.\n\
-                             Enabling it disables plain /deathsay, and vice versa.\n\
          /encrypt <msg>      Encrypt with your shared key and send the ENC1 token publicly\n\
          /encrypt-team <m>   Same, to team chat (/encrypt-party for party chat)\n\
          /encrypt-<code> <m> Translate to that language first, then encrypt and send the token\n\
@@ -427,21 +358,6 @@ mod tests {
         assert_eq!(parse("/trashtalk-team"), Command::TrashTalk { on: None, channel: Some("team".into()) });
         assert_eq!(parse("/trash-party on"), Command::TrashTalk { on: Some(true), channel: Some("party".into()) });
         assert!(matches!(parse("/trashtalk maybe"), Command::Unknown { .. }));
-        assert_eq!(parse("/trashtalk-faces"), Command::TrashTalkFaces { on: None, channel: None });
-        assert_eq!(parse("/trashtalk-faces on"), Command::TrashTalkFaces { on: Some(true), channel: None });
-        assert_eq!(parse("/trashtalk-faces off"), Command::TrashTalkFaces { on: Some(false), channel: None });
-        assert_eq!(parse("/trashtalk-faces-party on"), Command::TrashTalkFaces { on: Some(true), channel: Some("party".into()) });
-        assert_eq!(parse("/trashtalk-party-faces"), Command::TrashTalkFaces { on: None, channel: Some("party".into()) });
-        assert_eq!(parse("/trash-faces-team off"), Command::TrashTalkFaces { on: Some(false), channel: Some("team".into()) });
-        assert!(matches!(parse("/trashtalk-faces maybe"), Command::Unknown { .. }));
-        assert_eq!(parse("/deathsay-faces"), Command::DeathSayFaces { on: None, channel: None });
-        assert_eq!(parse("/deathsay-faces on"), Command::DeathSayFaces { on: Some(true), channel: None });
-        assert_eq!(parse("/deathsay-faces-team off"), Command::DeathSayFaces { on: Some(false), channel: Some("team".into()) });
-        assert_eq!(parse("/death-party-faces"), Command::DeathSayFaces { on: None, channel: Some("party".into()) });
-        assert_eq!(parse("/faces"), Command::TrashTalkFaces { on: None, channel: None });
-        assert!(help_text().contains("/trashtalk"));
-        assert!(help_text().contains("/trashtalk-faces"));
-        assert!(help_text().contains("/deathsay-faces"));
         assert!(help_text().contains("/deathsay"));
         assert_eq!(parse("/deathsay"), Command::DeathSay { on: None, channel: None });
         assert_eq!(parse("/deathsay on"), Command::DeathSay { on: Some(true), channel: None });
@@ -476,7 +392,7 @@ mod tests {
             assert!(l.starts_with("[Help] "), "{l}");
         }
         let all = lines.join("\n");
-        for needle in ["/trashtalk", "/deathsay", "/aliases", "/help", "/morse", "-faces"] {
+        for needle in ["/trashtalk", "/deathsay", "/aliases", "/help", "/morse"] {
             assert!(all.contains(needle), "chat help missing {needle}");
         }
     }
