@@ -1285,6 +1285,38 @@ pub fn ascii_clean(s: &str) -> String {
     collapsed
 }
 
+/// Player name for chat: keeps the full in-game name, including Unicode kaomoji/Cyrillic/CJK,
+/// while dropping control characters and invisible/bidi/zero-width decorations and collapsing
+/// whitespace. (The old `ascii_clean` path turned names like `(°ロ°)` into `()`; the full name
+/// is what players actually see and type.)
+pub fn chat_name(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        let cp = c as u32;
+        if c.is_control() {
+            if c.is_whitespace() {
+                out.push(' ');
+            }
+            continue;
+        }
+        if matches!(
+            cp,
+            0x200B..=0x200F
+                | 0x202A..=0x202E
+                | 0x2060..=0x206F
+                | 0xFEFF
+                | 0x00AD
+                | 0x180E
+                | 0xFE00..=0xFE0F
+                | 0xE0000..=0xE007F
+        ) {
+            continue;
+        }
+        out.push(c);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// ASCII-safe fallback when a name has no ASCII characters left after cleaning.
 fn safe_name(fallback: &str) -> &'static str {
     match fallback {
@@ -1293,11 +1325,12 @@ fn safe_name(fallback: &str) -> &'static str {
     }
 }
 
-/// Victim name for chat: ASCII-cleaned only (community servers filter non-ASCII). The FULL
-/// name is kept whenever the finished line fits TF2's 120-char budget; only an exceptionally
-/// long name is shortened, and only by as much as the line needs (see `render`).
+/// Victim name for chat: full Unicode in-game name, normalized by `chat_name` (control and
+/// invisible characters removed, whitespace collapsed). The whole name is kept whenever the
+/// finished line fits TF2's 120-byte budget; only an exceptionally long name is shortened,
+/// just enough to make the line fit (see `render`).
 fn short_victim(victim: &str) -> String {
-    let v = ascii_clean(victim);
+    let v = chat_name(victim);
     let v = v.trim();
     if v.is_empty() {
         safe_name("victim").to_string()
@@ -1306,17 +1339,39 @@ fn short_victim(victim: &str) -> String {
     }
 }
 
-fn cap_120(mut s: String) -> String {
-    if s.chars().count() > 120 {
-        s = s.chars().take(117).collect::<String>();
-        s.push_str("...");
+/// Cap a rendered chat line at 120 UTF-8 bytes (TF2's limit is 127; leave safety room), cutting
+/// at a character boundary and appending `...`.
+fn cap_120(s: String) -> String {
+    if s.len() <= 120 {
+        return s;
     }
-    s
+    let mut out = String::new();
+    for c in s.chars() {
+        if out.len() + c.len_utf8() + 3 > 120 {
+            break;
+        }
+        out.push(c);
+    }
+    out.push_str("...");
+    out
+}
+
+/// Fill `{name}` / `{victim}` / `{v}` with at most `budget` UTF-8 bytes of the name.
+fn take_name_bytes(name: &str, budget: usize) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if out.len() + c.len_utf8() > budget {
+            break;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Fills a template: `{name}` / `{victim}` / `{v}` become the victim's full cleaned name.
-/// If the full name would push the line over 120 chars, the name alone is shortened just
-/// enough to fit; normal names (including decorated ones like `[Clan] Long Name`) stay whole.
+/// If the full name would push the line over 120 bytes, the name alone is shortened just
+/// enough to fit; normal names (including decorated/Unicode names like `(°ロ°)` or
+/// `[Clan] Long Name`) stay whole.
 pub fn render(template: &str, victim: &str) -> String {
     let name = short_victim(victim);
     let fill = |n: &str| {
@@ -1326,18 +1381,16 @@ pub fn render(template: &str, victim: &str) -> String {
             .replace("{v}", n)
     };
     let full = fill(&name);
-    if full.chars().count() <= 120 {
+    if full.len() <= 120 {
         return full;
     }
     let overhead = template
         .replace("{name}", "")
         .replace("{victim}", "")
         .replace("{v}", "")
-        .chars()
-        .count();
-    let max_name = 120usize.saturating_sub(overhead + 3).max(6);
-    let mut short: String = name.chars().take(max_name).collect();
-    short.push_str("...");
+        .len();
+    let budget = 120usize.saturating_sub(overhead + 3);
+    let short = format!("{}...", take_name_bytes(&name, budget));
     cap_120(fill(short.trim()))
 }
 
@@ -1441,7 +1494,7 @@ const GROUP_CRIT: &[&str] = &[
 ];
 
 fn short_name(victim: &str, max: usize) -> String {
-    let v = ascii_clean(victim);
+    let v = chat_name(victim);
     let v = v.trim();
     if v.is_empty() {
         return safe_name("victim").to_string();
@@ -1476,7 +1529,7 @@ pub fn burst_line(victims: &[&str], crit_like: bool, seq: u64) -> String {
     // Prefer the full names; only fall back to short (12-char) names if four full names
     // cannot fit in one chat line.
     let full = fit(0);
-    if full.chars().count() <= 120 {
+    if full.len() <= 120 {
         full
     } else {
         cap_120(fit(12))
@@ -1591,25 +1644,13 @@ const REVENGE_LINES: &[&str] = &[
 /// Output is ASCII only and stays within TF2's chat budget.
 pub fn domination_line(victim: &str, seq: u64) -> String {
     let pool = DOMINATION_LINES;
-    let mut s = render(pool[(seq as usize) % pool.len()], victim);
-    if s.chars().count() > 120 {
-        let mut c: String = s.chars().take(117).collect();
-        c.push_str("...");
-        s = c;
-    }
-    s
+    cap_120(render(pool[(seq as usize) % pool.len()], victim))
 }
 
 /// Picks and renders a revenge trash-talk line for `victim` (the former dominator).
 pub fn revenge_line(victim: &str, seq: u64) -> String {
     let pool = REVENGE_LINES;
-    let mut s = render(pool[(seq as usize) % pool.len()], victim);
-    if s.chars().count() > 120 {
-        let mut c: String = s.chars().take(117).collect();
-        c.push_str("...");
-        s = c;
-    }
-    s
+    cap_120(render(pool[(seq as usize) % pool.len()], victim))
 }
 
 #[cfg(test)]
@@ -1897,8 +1938,8 @@ mod tests {
     }
 
     #[test]
-    fn output_is_pure_ascii_for_unicode_names() {
-        let names = ["☃", "♃", "†bullseyeツ", "бонпари кошмарик", "VERY EVIL CAT!!! [Kikko]", "José Ünïcode"];
+    fn unicode_names_are_preserved_without_invisible_chars() {
+        let names = ["☃", "♃", "†bullseyeツ", "(°ロ°)", "бонпари кошмарик", "VERY EVIL CAT!!! [Kikko]", "José Ünïcode"];
         let styles = [
             KillStyle { weapon: "market_gardener", class: Some("soldier"), crit: false, headshot: false },
             KillStyle { weapon: "sniperrifle", class: Some("sniper"), crit: true, headshot: true },
@@ -1910,32 +1951,37 @@ mod tests {
             for st in styles {
                 for seq in 0..40u64 {
                     let a = line_for(nm, st, seq, &[]);
-                    assert!(a.is_ascii(), "non-ascii output for {nm}: {a}");
+                    assert!(a.len() <= 120, "over byte budget for {nm}: {a}");
                     assert!(!a.trim().is_empty());
+                    assert!(!a.chars().any(|c| c.is_control()), "control char in {a}");
                 }
             }
             let b = death_style_render(nm);
-            assert!(b.is_ascii(), "non-ascii death output: {b}");
+            assert!(!b.trim().is_empty());
         }
-        let l = line_for("VERY EVIL CAT!!! [Kikko]", plain(None), 0, &[]);
-        assert!(l.is_ascii() && l.chars().count() <= 60, "{l}");
+        // The old ascii_clean path turned a kaomoji-only name into "()"; the chat path keeps it.
+        let kaomoji = "(°ロ°)";
+        let l = line_for(kaomoji, plain(None), 0, &[]);
+        assert!(l.contains(kaomoji), "full kaomoji name must be kept: {l}");
         assert_eq!(ascii_clean("José Ünïcode"), "Jose Unicode");
         assert_eq!(ascii_clean("♃"), "");
         assert_eq!(ascii_clean("†bullseyeツ"), "bullseye");
     }
 
     fn death_style_render(nm: &str) -> String {
-        let n = ascii_clean(nm);
+        let n = chat_name(nm);
         if n.is_empty() { "someone".to_string() } else { n }
     }
 
     #[test]
-    fn escaped_unicode_leftovers_removed() {
-        // hmm: zero-width and fullwidth text never makes it into a trash-talk line
-        for nm in ["a\u{200B}b", "ｆｕｌｌｗｉｄｔｈ", "A\u{FEFF}B"] {
+    fn invisible_decorations_removed_but_unicode_kept() {
+        for nm in ["a\u{200B}b", "A\u{FEFF}B"] {
             let l = line_for(nm, plain(None), 0, &[]);
-            assert!(l.is_ascii(), "{l}");
+            assert!(!l.contains('\u{200B}') && !l.contains('\u{FEFF}'), "{l}");
+            assert!(l.contains("ab") || l.contains("AB"), "{l}");
         }
+        let l = line_for("ｆｕｌｌｗｉｄｔｈ", plain(None), 0, &[]);
+        assert!(l.contains("ｆｕｌｌｗｉｄｔｈ"), "fullwidth name should be kept: {l}");
     }
 
     #[test]
@@ -2045,9 +2091,10 @@ mod tests {
             let line = render(t, "SomeLongVictimNameHere");
             assert!(line.is_ascii(), "{line}");
             assert!(line.chars().count() <= 120, "{line}");
-            // unicode victim names never leak non-ascii into the line
+            // unicode victim names are preserved in full (within the byte budget)
             let l2 = render(t, "♃†курица");
-            assert!(l2.is_ascii(), "{l2}");
+            assert!(l2.contains("♃†курица"), "{l2}");
+            assert!(l2.len() <= 120, "{l2}");
         }
         let a = domination_line("VictimOne", 0);
         let b = domination_line("VictimOne", 1);

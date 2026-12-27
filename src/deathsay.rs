@@ -32,11 +32,11 @@ fn strip_decor(s: &str) -> String {
         .to_string()
 }
 
-/// Killer name for chat: ASCII-cleaned only (community servers like UGC filter non-ASCII).
-/// The full name is kept whenever the finished line fits; only an overflowing line shortens
-/// the name, just enough to fit (see `render`).
+/// Killer name for chat: full Unicode in-game name via `trashtalk::chat_name` (control and
+/// invisible decorations removed, whitespace collapsed). The full name is kept whenever the
+/// finished line fits; only an overflowing line shortens the name, just enough to fit.
 fn short_killer(killer: &str) -> String {
-    let v = crate::trashtalk::ascii_clean(killer);
+    let v = crate::trashtalk::chat_name(killer);
     let v = v.trim();
     if v.is_empty() {
         "someone".to_string()
@@ -45,16 +45,34 @@ fn short_killer(killer: &str) -> String {
     }
 }
 
-fn cap_120(mut s: String) -> String {
-    if s.chars().count() > 120 {
-        s = s.chars().take(117).collect::<String>();
-        s.push_str("...");
+fn cap_120(s: String) -> String {
+    if s.len() <= 120 {
+        return s;
     }
-    s
+    let mut out = String::new();
+    for c in s.chars() {
+        if out.len() + c.len_utf8() + 3 > 120 {
+            break;
+        }
+        out.push(c);
+    }
+    out.push_str("...");
+    out
 }
 
-/// Fills a template: `{name}` / `{killer}` / `{v}` = killer's full name, `{weapon}` = tidy
-/// weapon. Full names stay whole unless the rendered line would exceed 120 chars.
+fn take_name_bytes(name: &str, budget: usize) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if out.len() + c.len_utf8() > budget {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Fills a template: `{name}` / `{killer}` / `{v}` = killer's full Unicode name, `{weapon}` =
+/// tidy weapon. Full names stay whole unless the rendered line would exceed 120 bytes.
 pub fn render(template: &str, killer: &str, weapon: &str) -> String {
     let name = short_killer(killer);
     let w = tidy_weapon(weapon);
@@ -66,7 +84,7 @@ pub fn render(template: &str, killer: &str, weapon: &str) -> String {
             .replace("{weapon}", &w)
     };
     let full = fill(&name);
-    if full.chars().count() <= 120 {
+    if full.len() <= 120 {
         return full;
     }
     let overhead = template
@@ -74,11 +92,9 @@ pub fn render(template: &str, killer: &str, weapon: &str) -> String {
         .replace("{killer}", "")
         .replace("{v}", "")
         .replace("{weapon}", &w)
-        .chars()
-        .count();
-    let max_name = 120usize.saturating_sub(overhead + 3).max(6);
-    let mut short: String = name.chars().take(max_name).collect();
-    short.push_str("...");
+        .len();
+    let budget = 120usize.saturating_sub(overhead + 3);
+    let short = format!("{}...", take_name_bytes(&name, budget));
     cap_120(fill(short.trim()))
 }
 
@@ -360,12 +376,20 @@ mod tests {
     }
 
     #[test]
-    fn unicode_killer_names_become_ascii() {
-        for nm in ["☃", "♃", "†bullseyeツ", "бонпари кошмарик", "José", "VERY EVIL CAT!!! [Kikko]"] {
+    fn unicode_killer_names_are_preserved() {
+        for nm in ["☃", "♃", "†bullseyeツ", "(°ロ°)", "бонпари кошмарик", "José", "VERY EVIL CAT!!! [Kikko]"] {
             for seq in 0..12u64 {
                 let l = line_for(nm, "scattergun", seq, &[]);
-                assert!(l.is_ascii(), "non-ascii output: {l}");
                 assert!(!l.trim().is_empty());
+                assert!(!l.chars().any(|c| c.is_control()), "control char in {l}");
+                assert!(l.len() <= 120, "over byte budget: {l}");
+                // Every line with a name placeholder keeps the full cleaned Unicode name.
+                if crate::deathsay::LINES[seq as usize % crate::deathsay::LINES.len()].contains("{name}")
+                    || crate::deathsay::LINES[seq as usize % crate::deathsay::LINES.len()].contains("{killer}")
+                    || crate::deathsay::LINES[seq as usize % crate::deathsay::LINES.len()].contains("{v}")
+                {
+                    assert!(l.contains(&crate::trashtalk::chat_name(nm)), "name missing: {l}");
+                }
             }
         }
     }
