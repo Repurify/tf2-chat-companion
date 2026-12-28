@@ -365,8 +365,18 @@ impl App {
             let _ = std::fs::rename(&old, &cur);
             return Err(format!("write failed: {}", e));
         }
-        let _ = std::process::Command::new(&cur).spawn();
-        std::process::exit(0);
+        // Launch the new build with `--updated`: its single-instance guard waits for this
+        // process to exit and release the mutex instead of treating it as a duplicate and
+        // quitting (which made the app vanish after updating). If the launch fails, restore
+        // the old exe and keep running so the user sees the error instead of a missing app.
+        match std::process::Command::new(&cur).arg("--updated").spawn() {
+            Ok(_) => std::process::exit(0),
+            Err(e) => {
+                let _ = std::fs::remove_file(&cur);
+                let _ = std::fs::rename(&old, &cur);
+                Err(format!("cannot launch updated exe: {e}"))
+            }
+        }
     }
 
     fn start_update_download(&mut self, version: String, url: String, ctx: egui::Context) {
